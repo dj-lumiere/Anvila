@@ -1600,10 +1600,36 @@ public sealed partial class SemanticVerifier
     /// </summary>
     private void SynthesizeDispatchBodies()
     {
-        List<(RoutineInfo Routine, Statement Body)> written = new DispatchSynthesis(registry: _registry).Run();
+        foreach ((string key, (RoutineInfo routine, Statement body)) in WriteDispatchBodies(onlyGrown: false))
+        {
+            _synthesizedBodies[key: key] = (routine, body);
+        }
+    }
+
+    /// <summary>How many stored types each <c>Dispatched[P]</c> (by its full name) had when its routines were last
+    /// written.</summary>
+    private readonly Dictionary<string, int> _dispatchArmsWritten = new(comparer: StringComparer.Ordinal);
+
+    /// <summary>
+    /// Writes, analyzes and lowers the routines of the stored protocol values: all of them, or with
+    /// <paramref name="onlyGrown"/> those given a stored type since they were last written (a monomorphized body the
+    /// demand walk built puts a value of its type argument into a place). Gives the lowered bodies by routine key.
+    /// </summary>
+    private Dictionary<string, (RoutineInfo Routine, Statement Body)> WriteDispatchBodies(bool onlyGrown)
+    {
+        var result = new Dictionary<string, (RoutineInfo Routine, Statement Body)>(comparer: StringComparer.Ordinal);
+        List<(RoutineInfo Routine, Statement Body)> written = new DispatchSynthesis(registry: _registry).Run(
+            include: dispatched => !onlyGrown ||
+                                   _dispatchArmsWritten.GetValueOrDefault(key: dispatched.FullName, defaultValue: -1) !=
+                                   _registry.DispatchArms(dispatched: dispatched).Count);
+        foreach (RecordTypeSymbol dispatched in _registry.DispatchedTypes)
+        {
+            _dispatchArmsWritten[key: dispatched.FullName] = _registry.DispatchArms(dispatched: dispatched).Count;
+        }
+
         if (written.Count == 0)
         {
-            return;
+            return result;
         }
 
         CheckDispatchTypeHashes();
@@ -1637,9 +1663,11 @@ public sealed partial class SemanticVerifier
         {
             if (routines.TryGetValue(key: key, value: out RoutineInfo? routine))
             {
-                _synthesizedBodies[key: key] = (routine, body);
+                result[key: key] = (routine, body);
             }
         }
+
+        return result;
     }
 
     /// <summary>
@@ -3224,6 +3252,20 @@ public sealed partial class SemanticVerifier
             return sources;
         }
 
+        // A value put into a stored protocol place in a body the walk builds gives that place a stored type only then:
+        // its routines are written again, and the walk goes on through them.
+        _shadowCtx.RewriteDispatchBodies = () =>
+        {
+            var rewritten = new Dictionary<string, Statement>(comparer: StringComparer.Ordinal);
+            foreach ((string key, (RoutineInfo routine, Statement body)) in WriteDispatchBodies(onlyGrown: true))
+            {
+                _synthesizedBodies[key: key] = (routine, body);
+                sources[key: key] = body;
+                rewritten[key: key] = body;
+            }
+
+            return rewritten;
+        };
         new RoutineCollectionPass(ctx: _shadowCtx).RunCollect(synthesizedBodies: Current);
         _liveRoutineKeys = _shadowCtx.LiveRoutineKeys.ToArray();
         _liveOwnerTypeNames = _shadowCtx.LiveOwnerTypeNames.ToArray();

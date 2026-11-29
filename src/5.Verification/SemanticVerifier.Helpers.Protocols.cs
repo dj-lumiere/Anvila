@@ -507,6 +507,13 @@ public sealed partial class SemanticVerifier
     private bool ImplementsResolvedProtocol(TypeSymbol type, TypeSymbol protocol, string protocolName)
     {
 
+        // Every type obeys `Unknown`: a place of it keeps a value of any type.
+        if (Declaration.TypeRegistry.IsUnknownProtocol(protocol: protocol) &&
+            (type is GenericParameterTypeSymbol || Declaration.TypeRegistry.KeepsAsUnknown(type: type)))
+        {
+            return true;
+        }
+
         // Type-category protocols are satisfied by category membership itself: a record obeys
         // RecordType by BEING a record — no declaration needed (their parent protocols like
         // Equatable/Hashable are auto-derived for these categories). Without this, a
@@ -606,6 +613,29 @@ public sealed partial class SemanticVerifier
         return (_currentRoutine?.GenericConstraints ?? [])
               .Concat(second: _currentRoutine?.OwnerType?.GenericConstraints ?? [])
               .Any(predicate: c => c.ParameterName == type.Name && c.ConstraintType == kind);
+    }
+
+    /// <summary>Whether the generic parameter <paramref name="type"/> obeys <paramref name="protocol"/>, or a protocol
+    /// that obeys it, by a constraint of the current routine or its owner type.</summary>
+    private bool TypeParameterObeysStoredProtocol(TypeSymbol type, ProtocolTypeSymbol protocol)
+    {
+        if (Declaration.TypeRegistry.IsUnknownProtocol(protocol: protocol))
+        {
+            return true;
+        }
+
+        if (GenericParamObeysConstraint(type: type, protocolName: protocol.Name))
+        {
+            return true;
+        }
+
+        // A protocol that obeys the stored one (`needs T obeys Combatant` into a place of `Enemy`).
+        return (_currentRoutine?.GenericConstraints ?? [])
+              .Concat(second: _currentRoutine?.OwnerType?.GenericConstraints ?? [])
+              .Where(predicate: c => c.ParameterName == type.Name && c.ConstraintType == ConstraintKind.Obeys)
+              .SelectMany(selector: c => c.ConstraintTypes ?? [])
+              .Any(predicate: ct => LookupTypeWithImports(name: ct.Name) is ProtocolTypeSymbol obeyed &&
+                                    _registry.ProtocolIncludes(protocol: obeyed, target: protocol));
     }
 
     /// <summary>

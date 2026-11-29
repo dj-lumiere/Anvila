@@ -48,6 +48,92 @@ public sealed partial class TypeRegistry
             : null;
     }
 
+    /// <summary>Whether <paramref name="protocol"/> is <c>Unknown</c>, which every type obeys: a place of it keeps a
+    /// value of any type.</summary>
+    public static bool IsUnknownProtocol(TypeSymbol? protocol)
+    {
+        return protocol is ProtocolTypeSymbol { FullName: RuntimeContract.Dispatch.Unknown };
+    }
+
+    /// <summary>
+    /// <paramref name="type"/> with every <c>Unknown</c> in it a stored value, <c>Dispatched[Unknown]</c>: the place
+    /// itself, a container's element, a routine value's parameter or result, a tuple's item. A protocol's or token's
+    /// type arguments are left as they are. The library's member variables are resolved this way, since the library
+    /// keeps a value of a protocol only as an <c>Unknown</c>.
+    /// </summary>
+    public TypeSymbol StoredUnknownIn(TypeSymbol type)
+    {
+        if (IsUnknownProtocol(protocol: type))
+        {
+            return LookupType(name: RuntimeContract.Dispatch.Dispatched) is { } dispatchedDef
+                ? GetOrCreateResolution(genericDef: dispatchedDef, typeArguments: [type])
+                : type;
+        }
+
+        switch (type)
+        {
+            case RoutineTypeSymbol routine:
+            {
+                List<TypeSymbol> parameters = routine.ParameterTypes.Select(selector: StoredUnknownIn).ToList();
+                TypeSymbol? returns = routine.ReturnType is { } r ? StoredUnknownIn(type: r) : null;
+                return parameters.Zip(second: routine.ParameterTypes).All(predicate: p => ReferenceEquals(objA: p.First, objB: p.Second)) &&
+                       ReferenceEquals(objA: returns, objB: routine.ReturnType)
+                    ? routine
+                    : GetOrCreateRoutineType(parameterTypes: parameters, returnType: returns,
+                        isFailable: routine.IsFailable);
+            }
+            case TupleTypeSymbol tuple:
+            {
+                List<TypeSymbol> items = tuple.ElementTypes.Select(selector: StoredUnknownIn).ToList();
+                return items.Zip(second: tuple.ElementTypes).All(predicate: p => ReferenceEquals(objA: p.First, objB: p.Second))
+                    ? tuple
+                    : GetOrCreateTupleType(elementTypes: items);
+            }
+        }
+
+        TypeSymbol? definition = type switch
+        {
+            RecordTypeSymbol { GenericDefinition: { } record } => record,
+            EntityTypeSymbol { GenericDefinition: { } entity } => entity,
+            _ => null
+        };
+        if (definition == null || type.TypeArguments is not { Count: > 0 } arguments ||
+            RuntimeContract.AccessTokenTypes.Contains(item: definition.Name) ||
+            definition.Name == RuntimeContract.Dispatch.Dispatched)
+        {
+            return type;
+        }
+
+        List<TypeSymbol> stored = arguments.Select(selector: StoredUnknownIn).ToList();
+        return stored.Zip(second: arguments).All(predicate: p => ReferenceEquals(objA: p.First, objB: p.Second))
+            ? type
+            : GetOrCreateResolution(genericDef: definition, typeArguments: stored);
+    }
+
+    /// <summary>
+    /// <see cref="StoredUnknownIn"/> for a routine's parameter or result: an <c>Unknown</c> written as the whole of a
+    /// parameter stays the protocol (the routine is written for any type there), and a result keeps one when
+    /// <paramref name="keepsWhole"/>.
+    /// </summary>
+    public TypeSymbol? StoredUnknownInParameter(TypeSymbol? type, bool keepsWhole = false)
+    {
+        return type == null || !keepsWhole && IsUnknownProtocol(protocol: type)
+            ? type
+            : StoredUnknownIn(type: type);
+    }
+
+    /// <summary>Whether a value of <paramref name="type"/> can be kept in a place of <c>Unknown</c>: a record, an
+    /// entity, a choice, a flags type, a variant, a crashable or a routine value. A token or a link to a value is not kept: it reads a
+    /// value held somewhere else.</summary>
+    public static bool KeepsAsUnknown(TypeSymbol type)
+    {
+        return type.Category is TypeCategory.Record or TypeCategory.Entity or TypeCategory.Choice or TypeCategory.Flags
+                   or TypeCategory.Variant or TypeCategory.Crashable or TypeCategory.Routine &&
+               DispatchedProtocol(type: type) == null &&
+               !ImplicitToken.IsTokenParameter(parameter: type, tokenKind: out _, target: out _) &&
+               !ImplicitToken.IsLink(type: type) && !ImplicitToken.IsLinkToken(type: type);
+    }
+
     /// <summary>The protocol as the registry holds it now: resolving a protocol's body puts a new symbol with its
     /// routines in place of the one declared first, which a type made before may still name.</summary>
     public ProtocolTypeSymbol CanonicalProtocol(ProtocolTypeSymbol protocol)
@@ -176,8 +262,10 @@ public sealed partial class TypeRegistry
         {
             if (type is EntityTypeSymbol { IsGenericDefinition: false } entity &&
                 !IsStdlibSourcePath(path: entity.Location?.FileName) &&
-                (TypeObeysProtocol(type: entity, protocolName: protocol.Name, resolvedProtocol: protocol) ||
-                 HasProtocolRoutines(type: entity, protocol: protocol)))
+                (IsUnknownProtocol(protocol: protocol)
+                    ? entity.Location?.FileName is { Length: > 0 }
+                    : TypeObeysProtocol(type: entity, protocolName: protocol.Name, resolvedProtocol: protocol) ||
+                      HasProtocolRoutines(type: entity, protocol: protocol)))
             {
                 holds = true;
                 break;
@@ -214,7 +302,8 @@ public sealed partial class TypeRegistry
                 {
                     if (!type.IsGenericDefinition && DispatchedProtocol(type: type) == null &&
                         !IsStdlibSourcePath(path: type.Location?.FileName) &&
-                        (TypeObeysProtocol(type: type, protocolName: canonical.Name, resolvedProtocol: canonical) ||
+                        (IsUnknownProtocol(protocol: canonical) && KeepsAsUnknown(type: type) ||
+                         TypeObeysProtocol(type: type, protocolName: canonical.Name, resolvedProtocol: canonical) ||
                          HasProtocolRoutines(type: type, protocol: canonical)))
                     {
                         result.Add(item: type);
@@ -250,8 +339,7 @@ public sealed partial class TypeRegistry
     /// </summary>
     public static ulong DispatchTypeHash(TypeSymbol type)
     {
-        TypeSymbol named = DispatchArmEntity(type: type) ?? type;
-        return TypeIdHelper.ComputeTypeId(fullName: named.FullName);
+        return TypeIdHelper.ComputeTypeId(type: DispatchArmEntity(type: type) ?? type);
     }
 
     /// <summary>The entity a Mielia handle <c>Roamed[E]</c> stands for, or null.</summary>
@@ -281,12 +369,57 @@ public sealed partial class TypeRegistry
         }
     }
 
-    /// <summary>The concrete types the program puts into places of <paramref name="dispatched"/>.</summary>
+    /// <summary>Per <c>Dispatched[P]</c> (by its full name), the stored values of other protocols the program keeps as a
+    /// value of <c>P</c> (a stored <c>Enemy</c> kept as an <c>Unknown</c>): every type they hold can be there too.</summary>
+    private readonly Dictionary<string, List<TypeSymbol>> _dispatchArmSources = new(comparer: StringComparer.Ordinal);
+
+    /// <summary>Notes that the program keeps a stored value of <paramref name="source"/> as a value of
+    /// <paramref name="dispatched"/>.</summary>
+    public void NoteDispatchArmSource(TypeSymbol dispatched, TypeSymbol source)
+    {
+        if (!_dispatchArmSources.TryGetValue(key: dispatched.FullName, value: out List<TypeSymbol>? sources))
+        {
+            sources = [];
+            _dispatchArmSources[key: dispatched.FullName] = sources;
+        }
+
+        if (sources.All(predicate: s => s.FullName != source.FullName))
+        {
+            sources.Add(item: source);
+        }
+    }
+
+    /// <summary>The concrete types the program puts into places of <paramref name="dispatched"/>, with those of the
+    /// stored values of other protocols kept there.</summary>
     public IReadOnlyList<TypeSymbol> DispatchArms(TypeSymbol dispatched)
     {
-        return _dispatchArms.TryGetValue(key: dispatched.FullName, value: out List<TypeSymbol>? arms)
-            ? arms
-            : [];
+        var result = new List<TypeSymbol>();
+        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var visited = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var pending = new Stack<string>();
+        pending.Push(item: dispatched.FullName);
+        while (pending.TryPop(result: out string? name))
+        {
+            if (!visited.Add(item: name))
+            {
+                continue;
+            }
+
+            if (_dispatchArms.TryGetValue(key: name, value: out List<TypeSymbol>? arms))
+            {
+                result.AddRange(collection: arms.Where(predicate: a => seen.Add(item: a.FullName)));
+            }
+
+            if (_dispatchArmSources.TryGetValue(key: name, value: out List<TypeSymbol>? sources))
+            {
+                foreach (TypeSymbol source in sources)
+                {
+                    pending.Push(item: source.FullName);
+                }
+            }
+        }
+
+        return result;
     }
 
     /// <summary>The routines registered on <paramref name="dispatched"/> whose bodies the builder writes.</summary>
@@ -354,6 +487,48 @@ public sealed partial class TypeRegistry
             }
         }
 
+        // The value shows itself as what it is: its own type's `represent`.
+        if (names.Add(item: RuntimeContract.Display.Represent) && LookupType(name: "Text") is { } text)
+        {
+            registered.Add(item: DispatchMember(dispatched: dispatched, name: RuntimeContract.Display.Represent, returns: text,
+                parameters: []));
+        }
+
+        // ... and serializes as itself.
+        if (names.Add(item: "serialize") && LookupType(name: "SerialValue") is { } serialValue)
+        {
+            registered.Add(item: DispatchMember(dispatched: dispatched, name: "serialize", returns: serialValue,
+                parameters: []));
+        }
+
+        // A value of any type compares and hashes as that value, when its type does.
+        if (IsUnknownProtocol(protocol: protocol) && LookupType(name: "Bool") is { } boolType &&
+            LookupType(name: "U64") is { } u64 && LookupType(name: RuntimeContract.Viewing) is { } viewingDef)
+        {
+            TypeSymbol viewed = GetOrCreateResolution(genericDef: viewingDef, typeArguments: [dispatched]);
+            registered.Add(item: DispatchMember(dispatched: dispatched, name: "eq", returns: boolType,
+                parameters: [new ParamInfo(name: "you", type: viewed) { Index = 0 }]));
+            registered.Add(item: DispatchMember(dispatched: dispatched, name: "ne", returns: boolType,
+                parameters: [new ParamInfo(name: "you", type: viewed) { Index = 0 }]));
+            registered.Add(item: DispatchMember(dispatched: dispatched, name: "hash", returns: u64,
+                parameters:
+                [
+                    new ParamInfo(name: "k0", type: u64) { Index = 0 },
+                    new ParamInfo(name: "k1", type: u64) { Index = 1 }
+                ]));
+        }
+
+        // ObjectHacker reaches the kept value through its table of routines for the value's type and its address.
+        if (IsUnknownProtocol(protocol: protocol) &&
+            LookupRoutine(fullName: RuntimeContract.Dispatch.KindOfRecord) is { ReturnType: { } kindTable } &&
+            LookupType(name: "Addr") is { } addrType)
+        {
+            registered.Add(item: DispatchMember(dispatched: dispatched, name: RuntimeContract.Dispatch.KeptKind,
+                returns: kindTable, parameters: []));
+            registered.Add(item: DispatchMember(dispatched: dispatched, name: RuntimeContract.Dispatch.KeptAt,
+                returns: addrType, parameters: []));
+        }
+
         TypeSymbol? none = LookupType(name: "None");
         var destruct = new RoutineInfo(name: RuntimeContract.Destroy)
         {
@@ -389,6 +564,27 @@ public sealed partial class TypeRegistry
         }
 
         _dispatchRoutines[key: dispatched.FullName] = registered;
+    }
+
+    /// <summary>Registers a read-only routine of <paramref name="dispatched"/> whose body the builder writes.</summary>
+    private RoutineInfo DispatchMember(RecordTypeSymbol dispatched, string name, TypeSymbol returns,
+        List<ParamInfo> parameters)
+    {
+        var routine = new RoutineInfo(name: name)
+        {
+            Kind = RoutineKind.MemberRoutine,
+            OwnerType = dispatched,
+            Parameters = parameters,
+            ReturnType = returns,
+            DeclaredMutation = MutationCategory.Readonly,
+            MutationCategory = MutationCategory.Readonly,
+            Location = dispatched.GenericDefinition?.Location ?? dispatched.Location,
+            Module = dispatched.Module,
+            Annotations = ["readonly"],
+            IsSynthesized = true
+        };
+        RegisterRoutine(routine: routine);
+        return routine;
     }
 
     private static bool HoldsProtocolSelf(TypeSymbol type)

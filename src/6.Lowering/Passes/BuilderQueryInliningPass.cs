@@ -74,6 +74,7 @@ internal sealed class BuilderQueryInliningPass : AstRewriter
         {
             RuntimeContract.DataSize,
             "type_id",
+            RuntimeContract.Dispatch.StoredTypeHash,
             "type_name",
             "module_name",
             "full_type_name",
@@ -573,6 +574,11 @@ internal sealed class BuilderQueryInliningPass : AstRewriter
 
             case "type_id" when _u64Type != null:
                 return MakeLiteralU64(value: TypeIdHelper.ComputeTypeId(type: type),
+                    type: _u64Type,
+                    loc: loc);
+
+            case RuntimeContract.Dispatch.StoredTypeHash when _u64Type != null:
+                return MakeLiteralU64(value: TypeRegistry.DispatchTypeHash(type: type),
                     type: _u64Type,
                     loc: loc);
 

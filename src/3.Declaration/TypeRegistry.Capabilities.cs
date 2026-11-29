@@ -659,6 +659,20 @@ public sealed partial class TypeRegistry
             return true;
         }
 
+        // Every type obeys `Unknown`.
+        if ((resolvedProtocol is ProtocolTypeSymbol ? IsUnknownProtocol(protocol: resolvedProtocol)
+                : protocolName == "Unknown" && IsUnknownProtocol(protocol: LookupType(name: RuntimeContract.Dispatch.Unknown))) &&
+            KeepsAsUnknown(type: type))
+        {
+            return true;
+        }
+
+        // A value of any type compares and hashes as the value it keeps.
+        if (protocolName is "Equatable" or "Hashable" && IsUnknownProtocol(protocol: DispatchedProtocol(type: type)))
+        {
+            return true;
+        }
+
         // A stored value of a protocol obeys that protocol and each protocol it obeys: a call of one of their routines
         // on it dispatches to the value's own type.
         if (DispatchedProtocol(type: type) is { } dispatched &&

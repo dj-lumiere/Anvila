@@ -950,10 +950,12 @@ public sealed partial class SemanticVerifier
                                paramType is GenericParameterTypeSymbol && MayHoldEntity(type: argType) &&
                                !IsStdlibFile(filePath: _currentFilePath) ||
                                // A stored value of a protocol that keeps entities has one original, and a parameter
-                               // that takes it (`e: Enemy`, a hidden type parameter) keeps it too.
+                               // of the program's own routine that takes it (`e: Enemy`, a hidden type parameter)
+                               // keeps it too. A library routine of any type (`show`) reads it, as it reads an entity.
                                !isOperator && Declaration.TypeRegistry.DispatchedProtocol(type: argType) != null &&
                                _registry.IsEntityKind(type: argType) &&
-                               (paramType is GenericParameterTypeSymbol ||
+                               (paramType is GenericParameterTypeSymbol &&
+                                !IsStdlibFile(filePath: routine.Location?.FileName ?? "") ||
                                 Declaration.TypeRegistry.DispatchedProtocol(type: paramType) != null);
         if (ChecksHolderOf(type: argType) && !_isInCompilerGeneratedBody &&
             ReadsKeptEntity(value: argValue, includeVariables: true) && handsOverEntity)
@@ -1315,18 +1317,16 @@ public sealed partial class SemanticVerifier
     }
 
     /// <summary>
-    /// A value whose type is a type parameter (<c>T</c>, or the hidden one of a parameter written <c>e: Enemy</c>)
-    /// handed to a place that stores a value of a protocol: the type hash the value would carry depends on each use
-    /// of the routine, which isn't known where the value goes in.
+    /// A value whose type is a type parameter handed to a place that stores a value of a protocol, where the type
+    /// parameter isn't known to obey the protocol.
     /// </summary>
     private void ReportTypeParameterIntoProtocolPlace(ProtocolTypeSymbol protocol, TypeSymbol argType,
         SourceLocation location)
     {
         ReportError(code: SemanticDiagnosticCode.TypeParameterValueIntoProtocolPlace,
             message: $"This puts a value of the type parameter '{argType.Name}' where a value of '{protocol.Name}' is " +
-                     $"stored, and a stored value keeps its own type, which isn't known inside a routine written for " +
-                     $"any type. Put the value in where its type is known (in the code that calls this routine), or " +
-                     $"take a value of '{protocol.Name}' that is stored already.",
+                     $"stored, and '{argType.Name}' isn't known to obey '{protocol.Name}'. Add " +
+                     $"`needs {argType.Name} obeys {protocol.Name}` to the routine.",
             location: location);
     }
 
@@ -1402,9 +1402,25 @@ public sealed partial class SemanticVerifier
         // keeps it there with its type hash.
         if (Declaration.TypeRegistry.DispatchedProtocol(type: target) is { } storedProtocol)
         {
-            return Declaration.TypeRegistry.DispatchedProtocol(type: source) == null && source is not GenericParameterTypeSymbol &&
-                   source.Category is TypeCategory.Record or TypeCategory.Entity or TypeCategory.Choice
-                       or TypeCategory.Flags or TypeCategory.Variant or TypeCategory.Crashable &&
+            // A value of a type parameter that obeys the protocol: each copy of the routine knows its type, and the
+            // lowering keeps it there in that copy.
+            if (source is GenericParameterTypeSymbol)
+            {
+                return TypeParameterObeysStoredProtocol(type: source, protocol: storedProtocol);
+            }
+
+            // A stored value of a protocol that obeys this one, or any stored value kept as an `Unknown`.
+            if (Declaration.TypeRegistry.DispatchedProtocol(type: source) is { } sourceProtocol)
+            {
+                return Declaration.TypeRegistry.IsUnknownProtocol(protocol: storedProtocol) ||
+                       _registry.ProtocolIncludes(protocol: sourceProtocol, target: storedProtocol);
+            }
+
+            return Declaration.TypeRegistry.DispatchedProtocol(type: source) == null &&
+                   (source.Category is TypeCategory.Record or TypeCategory.Entity or TypeCategory.Choice
+                        or TypeCategory.Flags or TypeCategory.Variant or TypeCategory.Crashable ||
+                    source.Category == TypeCategory.Routine &&
+                    Declaration.TypeRegistry.IsUnknownProtocol(protocol: storedProtocol)) &&
                    ImplementsProtocol(type: Unroamed(type: source), protocolName: storedProtocol.Name);
         }
 

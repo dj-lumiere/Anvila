@@ -1159,8 +1159,12 @@ internal sealed class PatternLoweringPass(PostprocessingContext ctx) : AstRewrit
             return (cond, null);
         }
 
+        // In a copy of a routine written for any type, the analysis saw the subject as a value of the type parameter
+        // and gave the name the entity's own type: the name is the entity read where the place keeps it.
+        bool entityInPlace = armType is EntityTypeSymbol && tp.BoundType is EntityTypeSymbol;
         (string helper, TypeSymbol typeArgument) = armType switch
         {
+            EntityTypeSymbol when entityInPlace => (RuntimeContract.Dispatch.EntityAt, armType),
             EntityTypeSymbol => (RuntimeContract.Dispatch.ModifyAt, armType),
             _ => (RuntimeContract.Dispatch.CopyOut, armType)
         };
@@ -1192,7 +1196,7 @@ internal sealed class PatternLoweringPass(PostprocessingContext ctx) : AstRewrit
                 Type: TypeInfoToExpr(type: boundType, loc: loc),
                 Initializer: call,
                 Visibility: VisibilityModifier.Secret,
-                Location: loc),
+                Location: loc) { IsPatternBinding = entityInPlace },
             Location: loc);
         return (cond, binding);
     }

@@ -161,6 +161,14 @@ public sealed class InstantiationContext
         AnalyzeMaterializedDeriveBody { get; set; }
 
     /// <summary>
+    /// Writes again the routines of each stored protocol value (<c>Dispatched[P]</c>) whose stored types grew since
+    /// they were written: a monomorphized body the walk built puts a value of its type argument into such a place, so
+    /// the type is known only then. Gives the bodies written, analyzed and lowered, by routine key (empty when none
+    /// changed). Set by <c>SemanticVerifier</c>.
+    /// </summary>
+    public Func<IReadOnlyDictionary<string, SyntaxTree.Statement>>? RewriteDispatchBodies { get; set; }
+
+    /// <summary>
     /// Analyzes one concrete copy of a routine checked per use (a parameter written without a type) as the
     /// program's own code: its errors are reported, at the lines of the written body. Set by
     /// <c>SemanticVerifier</c>.

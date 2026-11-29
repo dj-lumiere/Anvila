@@ -200,6 +200,14 @@ public sealed partial class SemanticVerifier
             return;
         }
 
+        // A protocol named as the type of a carried value (`is Unknown as result` on a `Check`) is the stored value a
+        // result of the protocol is.
+        if (patternType is ProtocolTypeSymbol)
+        {
+            patternType = _typeResolver.StoredValueType(type: patternType);
+            typePat.Type.ResolvedType = patternType;
+        }
+
         // Check type compatibility between matched type and pattern type
         if (patternType is not ErrorTypeSymbol && matchedType is not ErrorTypeSymbol &&
             !IsTypePatternCompatible(matchedType: matchedType, patternType: patternType))
@@ -212,6 +220,7 @@ public sealed partial class SemanticVerifier
 
         if (typePat.VariableName != null)
         {
+            typePat.BoundType = patternType;
             DeclarePatternVariable(name: typePat.VariableName,
                 type: patternType,
                 location: typePat.Location);
@@ -253,8 +262,10 @@ public sealed partial class SemanticVerifier
             return;
         }
 
-        if (patternType.Category is not (TypeCategory.Record or TypeCategory.Entity or TypeCategory.Crashable) ||
-            Declaration.TypeRegistry.DispatchedProtocol(type: patternType) != null ||
+        bool keepable = Declaration.TypeRegistry.IsUnknownProtocol(protocol: protocol)
+            ? Declaration.TypeRegistry.KeepsAsUnknown(type: Unroamed(type: patternType))
+            : patternType.Category is TypeCategory.Record or TypeCategory.Entity or TypeCategory.Crashable;
+        if (!keepable || Declaration.TypeRegistry.DispatchedProtocol(type: patternType) != null ||
             !ImplementsProtocol(type: Unroamed(type: patternType), protocolName: protocol.Name))
         {
             ReportError(code: SemanticDiagnosticCode.PatternTypeMismatch,
@@ -293,6 +304,7 @@ public sealed partial class SemanticVerifier
             bound = _registry.GetOrCreateResolution(genericDef: modifyingDef, typeArguments: [patternType]);
         }
 
+        typePat.BoundType = bound;
         DeclarePatternVariable(name: typePat.VariableName, type: bound, location: typePat.Location);
     }
 

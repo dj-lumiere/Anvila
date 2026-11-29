@@ -1301,6 +1301,14 @@ internal static class GenericAstRewriter
                 return substituted;
             }
 
+            // The type the analysis found where the name is written (the module's own `Unknown`, not the library's of
+            // the same name): a type with no type parameter in it is the same in every copy.
+            if (typeExpr.ResolvedType is { } analyzed && analyzed is not GenericParameterTypeSymbol &&
+                !analyzed.IsGenericDefinition && IsConcrete(type: analyzed))
+            {
+                return analyzed;
+            }
+
             TypeSymbol? baseType = Registry.LookupType(name: typeExpr.Name);
             if (baseType == null)
             {

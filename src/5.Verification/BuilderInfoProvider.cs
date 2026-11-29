@@ -161,6 +161,11 @@ public static class BuilderInfoProvider
                 returnType: types.U64Type,
                 existingMemberRoutines: existingMemberRoutines,
                 registry: registry);
+            MaybeRegister(owner: type,
+                name: RuntimeContract.Dispatch.StoredTypeHash,
+                returnType: types.U64Type,
+                existingMemberRoutines: existingMemberRoutines,
+                registry: registry);
         }
 
         // data_size keeps its declared ByteSize surface where the language has it.

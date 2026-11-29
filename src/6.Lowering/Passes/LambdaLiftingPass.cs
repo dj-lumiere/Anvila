@@ -889,7 +889,7 @@ internal sealed class LambdaLiftingPass(PostprocessingContext ctx)
         {
             throw new InvalidOperationException(
                 message:
-                "Lambda expression reached postprocessing without a resolved RoutineTypeSymbol.");
+                $"Lambda expression reached postprocessing without a resolved RoutineTypeSymbol (at {lambda.Location.FileName}:{lambda.Location.Line}:{lambda.Location.Column}).");
         }
 
         string liftedName =

@@ -1820,9 +1820,10 @@ public sealed partial class SemanticVerifier
         // A tuple element access (`_t.item0`) is how `var (a, b) = expr` destructuring lowers: the tuple
         // is a CONSUMED temporary, so each element MOVES out — not a view of a persisting owner. Exclude it
         // (Object is a TupleTypeSymbol) so channel/pair destructuring of entity elements stays a legal move.
+        // A value whose own type holds no entity (a choice case kept in a place of `Unknown`) is a copy there.
         if (ChecksHolderOf(type: varType) && varDecl.Initializer != null &&
             ReadsKeptEntity(value: varDecl.Initializer, includeVariables: true) &&
-            MayHoldEntity(type: varType))
+            MayHoldEntity(type: varType) && MayHoldEntity(type: varDecl.Initializer.ResolvedType ?? varType))
         {
             ReportError(code: SemanticDiagnosticCode.BareEntityAssignment,
                 message: KeptEntityMessage(action: $"You are keeping in '{varDecl.Name}'",

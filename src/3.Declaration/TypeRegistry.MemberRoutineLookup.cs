@@ -4419,6 +4419,13 @@ public sealed partial class TypeRegistry
             return new Lifecycle(Store: null, Destroy: null, IsBorrow: true);
         }
 
+        // A stored value of a protocol gets its routines when the program's bodies are about to be analyzed, after an
+        // earlier question about it: its answer is never kept.
+        if (DispatchedProtocol(type: type) != null)
+        {
+            return FindLifecycle(type: type);
+        }
+
         // Asked for the same types again and again by the lowering passes and the emitter. The answer depends on
         // what the asking code sees and on what the registry and the types hold, as a member lookup does.
         var key = new SpecializedMemberRoutinesKey(Owner: type,
@@ -4499,6 +4506,14 @@ public sealed partial class TypeRegistry
             // `store` so it reads as the explicit-share op and is distinct from value-record `store`.
             return LookupMemberRoutine(type: type,
                 memberRoutineName: RuntimeContract.RefCount.Share);
+        }
+
+        // A stored value of a protocol that is a value keeps its record in memory of its own (or one more holder of a
+        // Mielia entity's handle): its copy is the `share` the builder writes for it, balanced by its `destruct`.
+        if (DispatchedProtocol(type: type) != null)
+        {
+            return DispatchRoutines(dispatched: type)
+               .FirstOrDefault(predicate: m => m.Name == RuntimeContract.Duplication.Share);
         }
 
         // A routine value holds its lambda's counted payload: its copy step is one more holder (the `share` derive for

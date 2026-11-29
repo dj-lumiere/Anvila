@@ -311,11 +311,13 @@ internal sealed class TypeResolver
     }
 
     /// <summary>The stored value of <paramref name="type"/> when it is a protocol a program's own place may keep
-    /// (<see cref="ResolveStoredType"/>), else <paramref name="type"/> itself.</summary>
+    /// (<see cref="ResolveStoredType"/>), else <paramref name="type"/> itself. The library keeps a value of a protocol
+    /// only as an <c>Unknown</c> (ObjectHacker's values of any type): its other protocols in such places are written
+    /// for the types they are used with.</summary>
     internal TypeSymbol StoredValueType(TypeSymbol type)
     {
         if (type is not ProtocolTypeSymbol { IsGenericDefinition: false } protocol ||
-            _sa.IsStdlibFile(filePath: _sa._currentFilePath) ||
+            _sa.IsStdlibFile(filePath: _sa._currentFilePath) && !TypeRegistry.IsUnknownProtocol(protocol: protocol) ||
             _sa._registry.LookupType(name: RuntimeContract.Dispatch.Dispatched) is not { } dispatchedDef)
         {
             return type;
@@ -698,20 +700,21 @@ internal sealed class TypeResolver
         TypeExpression paramTupleExpr = typeExpr.GenericArguments![index: 0];
         TypeExpression returnTypeExpr = typeExpr.GenericArguments[index: 1];
 
+        // A routine value has no type parameters, so a protocol among its parameter or result types is a stored value.
         var paramTypes = new List<TypeSymbol>();
         if (paramTupleExpr is { Name: "Tuple", GenericArguments: not null })
         {
             foreach (TypeExpression paramTypeExpr in paramTupleExpr.GenericArguments)
             {
-                paramTypes.Add(item: ResolveType(typeExpr: paramTypeExpr));
+                paramTypes.Add(item: StoredValueType(type: ResolveType(typeExpr: paramTypeExpr)));
             }
         }
         else
         {
-            paramTypes.Add(item: ResolveType(typeExpr: paramTupleExpr));
+            paramTypes.Add(item: StoredValueType(type: ResolveType(typeExpr: paramTupleExpr)));
         }
 
-        TypeSymbol? returnType = ResolveType(typeExpr: returnTypeExpr);
+        TypeSymbol? returnType = StoredValueType(type: ResolveType(typeExpr: returnTypeExpr));
         return _sa._registry.GetOrCreateRoutineType(parameterTypes: paramTypes,
             returnType: returnType,
             isFailable: typeExpr.IsFailable);

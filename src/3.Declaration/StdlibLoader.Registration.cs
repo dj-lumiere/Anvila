@@ -375,7 +375,7 @@ public sealed partial class StdlibLoader
                 if (memberVariableType != null)
                 {
                     memberVariableType = registry.RoamEntitySlotIn(written: memberVariable.Type, filePath: memberVariable.Location.FileName,
-                        resolved: memberVariableType);
+                        resolved: registry.StoredUnknownIn(type: memberVariableType));
                     result.Add(
                         item: new MemberVariableInfo(name: memberVariable.Name,
                             type: memberVariableType)
@@ -1074,10 +1074,10 @@ public sealed partial class StdlibLoader
                 continue;
             }
 
-            TypeSymbol? paramType = ResolveSimpleType(registry: registry,
+            TypeSymbol? paramType = registry.StoredUnknownInParameter(type: ResolveSimpleType(registry: registry,
                 typeExpr: param.Type,
                 genericParams: ctx,
-                moduleName: moduleName);
+                moduleName: moduleName));
             TypeExpression protocolExpr;
             string? tokenKind = null;
             if (paramType is ProtocolTypeSymbol)
@@ -1213,10 +1213,10 @@ public sealed partial class StdlibLoader
         var parameters = new List<ParamInfo>();
         foreach (Parameter param in routine.Parameters)
         {
-            TypeSymbol? paramType = ResolveSimpleType(registry: registry,
+            TypeSymbol? paramType = registry.StoredUnknownInParameter(type: ResolveSimpleType(registry: registry,
                 typeExpr: param.Type,
                 genericParams: ctx,
-                moduleName: moduleName);
+                moduleName: moduleName));
             // A library file of a language that shares entities takes and gives them as handles, as that
             // language's own programs do. `me` stays the bare entity.
             if (paramType != null && param.Name != "me")
@@ -1246,10 +1246,10 @@ public sealed partial class StdlibLoader
         string moduleName)
     {
         TypeSymbol? returnType = routine.ReturnType != null
-            ? ResolveSimpleType(registry: registry,
+            ? registry.StoredUnknownInParameter(type: ResolveSimpleType(registry: registry,
                 typeExpr: routine.ReturnType,
                 genericParams: ctx,
-                moduleName: moduleName)
+                moduleName: moduleName), keepsWhole: true)
             : null;
         if (routine.ReturnType is { Name: "Me", GenericArguments: not { Count: > 0 } } &&
             ownerType != null && ownerType is not ProtocolTypeSymbol)
@@ -1506,7 +1506,7 @@ public sealed partial class StdlibLoader
                 if (memberVariableType != null)
                 {
                     memberVariableType = registry.RoamEntitySlotIn(written: memberVariable.Type, filePath: memberVariable.Location.FileName,
-                        resolved: memberVariableType);
+                        resolved: registry.StoredUnknownIn(type: memberVariableType));
                     memberVariables.Add(
                         item: new MemberVariableInfo(name: memberVariable.Name,
                             type: memberVariableType)
@@ -2353,10 +2353,10 @@ public sealed partial class StdlibLoader
             moduleName: moduleName);
 
         TypeSymbol? resolvedReturnType = routine.ReturnType != null
-            ? ResolveSimpleType(registry: registry,
+            ? registry.StoredUnknownInParameter(type: ResolveSimpleType(registry: registry,
                 typeExpr: routine.ReturnType,
                 genericParams: ctx,
-                moduleName: moduleName)
+                moduleName: moduleName), keepsWhole: true)
             : null;
         if (resolvedReturnType != null && !IsCreatorDeclaration(routine: routine))
         {

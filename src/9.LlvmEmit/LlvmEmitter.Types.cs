@@ -62,6 +62,11 @@ public partial class LlvmEmitter
     /// </summary>
     private string GetFieldStorageLlvmType(RecordTypeSymbol record, MemberVariableInfo field)
     {
+        if (field.Type is TypeModel.Types.ProtocolTypeSymbol && Environment.GetEnvironmentVariable(variable: "RV_DEBUG_STORED") is { Length: > 0 })
+        {
+            Console.Error.WriteLine(value: $"[field] {record.FullName}.{field.Name}: {field.Type.FullName} def={record.GenericDefinition?.FullName}");
+        }
+
         return IsOptionalPresenceField(record: record, field: field)
             ? "i1"
             : GetFieldStorageLlvmType(type: field.Type);

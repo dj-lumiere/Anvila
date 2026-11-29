@@ -1945,10 +1945,50 @@ internal sealed class ExpressionLoweringPass(PostprocessingContext ctx)
             optional = true;
         }
 
+        // A stored value of another protocol, kept as a value of this one (a stored `Enemy` as an `Unknown`): the same
+        // type hash, and every type the other's places hold can be here too.
+        if (TypeRegistry.DispatchedProtocol(type: dispatched) is { } wanted &&
+            init.ResolvedType is { } storedType && TypeRegistry.DispatchedProtocol(type: storedType) is { } heldProtocol &&
+            storedType.FullName != dispatched!.FullName &&
+            (TypeRegistry.IsUnknownProtocol(protocol: wanted) ||
+             ctx.Registry.ProtocolIncludes(protocol: heldProtocol, target: wanted)) &&
+            ctx.Registry.LookupDispatchHelper(name: RuntimeContract.Dispatch.Rewrap) is { } rewrapDef)
+        {
+            RoutineInfo rewrap = ctx.Registry.GetOrCreateRoutineResolution(genericDef: rewrapDef,
+                typeArguments: [wanted, heldProtocol]);
+            Expression rewrapped = new CallExpression(
+                Callee: new IdentifierExpression(Name: RuntimeContract.Dispatch.Rewrap, Location: init.Location)
+                {
+                    ResolvedType = rewrap.ReturnType
+                },
+                Arguments:
+                [
+                    new NamedArgumentExpression(Name: "value", Value: init, Location: init.Location)
+                    {
+                        ResolvedType = storedType
+                    }
+                ],
+                Location: init.Location)
+            {
+                ResolvedRoutine = rewrap,
+                ResolvedType = dispatched,
+                LoweringKind = CallLoweringKind.DirectRoutine
+            };
+            ctx.Registry.NoteDispatchArmSource(dispatched: dispatched, source: storedType);
+            return optional
+                ? TryWrapMaybe(targetType: targetType, value: rewrapped) ?? rewrapped
+                : rewrapped;
+        }
+
         if (TypeRegistry.DispatchedProtocol(type: dispatched) is not { } protocol ||
             init is LiteralExpression { LiteralType: TokenType.NoneValue } ||
             init.ResolvedType is not { } concrete || TypeRegistry.DispatchedProtocol(type: concrete) != null ||
-            concrete is GenericParameterTypeSymbol or ErrorTypeSymbol || CarrierBaseName(type: concrete) == MaybeTypeName)
+            concrete is GenericParameterTypeSymbol or ErrorTypeSymbol ||
+            // A type still holding a type parameter (`Roamed[E]` in a routine written for any `E`) is known only in each
+            // copy of the routine, which keeps the value there.
+            TypeContainsGenericParameter(type: concrete) ||
+            // An optional value fills a `P?` place itself. Only a place of any type keeps one as a value.
+            CarrierBaseName(type: concrete) == MaybeTypeName && (optional || !TypeRegistry.IsUnknownProtocol(protocol: protocol)))
         {
             return null;
         }

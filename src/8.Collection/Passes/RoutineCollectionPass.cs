@@ -132,7 +132,7 @@ internal sealed class RoutineCollectionPass(InstantiationContext ctx)
                     break;
                 }
             }
-        } while (tableRounds++ < 20 && tables.Rebuild());
+        } while (tableRounds++ < 20 && (tables.Rebuild() | RewriteDispatchBodies()));
 
         // REBUILD the program-body index: under the demand flip, each reached stdlib file is SA'd + desugared
         // ON DEMAND during the fixpoint above, and the lowering passes REASSIGN decl.Body (immutable records →
@@ -193,6 +193,30 @@ internal sealed class RoutineCollectionPass(InstantiationContext ctx)
                 Console.Error.WriteLine(value: $"  RunCollect - {k}: {v:F0} ms");
             }
         }
+    }
+
+    /// <summary>
+    /// The dispatch bodies of the stored protocol values whose stored types grew during the walk, written again
+    /// (<see cref="InstantiationContext.RewriteDispatchBodies"/>): a body the walk built already takes the new one,
+    /// and the caller walks again through what it calls. Returns whether any was written.
+    /// </summary>
+    private bool RewriteDispatchBodies()
+    {
+        if (ctx.RewriteDispatchBodies?.Invoke() is not { Count: > 0 } rewritten)
+        {
+            return false;
+        }
+
+        foreach ((string key, Statement body) in rewritten)
+        {
+            if (ctx.InstantiatedGenericBodies.TryGetValue(key: key, value: out MonomorphizedBody? built))
+            {
+                ctx.InstantiatedGenericBodies[key: key] =
+                    built with { Ast = WrapInSynthShellDecl(name: built.Info.Name, body: body, info: built.Info) };
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

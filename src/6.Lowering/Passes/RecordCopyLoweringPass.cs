@@ -628,6 +628,19 @@ internal sealed class RecordCopyLoweringPass(PostprocessingContext ctx)
                 bin: bin),
             WhenExpression whenExpr => StripStealFromWhen(whenExpr: whenExpr),
             ConditionalExpression cond => StripStealFromConditional(cond: cond),
+            // A record built inside a field read or an operand (`Held(value: v).kind().type_id != t`) is built from
+            // copies as anywhere else: the read and the operator only borrow it.
+            MemberExpression member when StripStealFromExpr(expr: member.Object) is var memberObject &&
+                                         !ReferenceEquals(objA: memberObject, objB: member.Object) =>
+                member with { Object = memberObject },
+            BinaryExpression binary when (StripStealFromExpr(expr: binary.Left), StripStealFromExpr(expr: binary.Right))
+                                         is var (left, right) &&
+                                         (!ReferenceEquals(objA: left, objB: binary.Left) ||
+                                          !ReferenceEquals(objA: right, objB: binary.Right)) =>
+                binary with { Left = left, Right = right },
+            UnaryExpression unary when StripStealFromExpr(expr: unary.Operand) is var operand &&
+                                       !ReferenceEquals(objA: operand, objB: unary.Operand) =>
+                unary with { Operand = operand },
             // All other expression types: steal cannot appear as a direct child in practice
             // (steal only wraps identifier or member expressions).
             _ => expr

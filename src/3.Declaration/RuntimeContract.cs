@@ -746,6 +746,12 @@ public static class RuntimeContract
         /// <summary>A write token on the value kept at an address.</summary>
         public const string ModifyAt = "dispatched_modify";
 
+        /// <summary>A stored value of one protocol kept as a value of another it obeys.</summary>
+        public const string Rewrap = "dispatched_rewrap";
+
+        /// <summary>The Revare entity kept at an address, read where it is.</summary>
+        public const string EntityAt = "dispatched_entity_at";
+
 
         /// <summary>A copy of a kept record, or one more holder of a kept handle (an <c>is</c> arm's binding).</summary>
         public const string CopyOut = "dispatched_copy_out";
@@ -763,6 +769,25 @@ public static class RuntimeContract
 
         /// <summary>Ends a kept record or handle and gives its memory back.</summary>
         public const string EndRecord = "dispatched_end_record";
+
+        /// <summary>The builder query for the type hash a value of a type carries in a place of a protocol.</summary>
+        public const string StoredTypeHash = "stored_type_hash";
+
+        /// <summary>The routine of <c>Dispatched[Unknown]</c> giving ObjectHacker's table of routines for the kept
+        /// value's type.</summary>
+        public const string KeptKind = "kept_kind";
+
+        /// <summary>The routine of <c>Dispatched[Unknown]</c> giving the address of the kept value.</summary>
+        public const string KeptAt = "kept_at";
+
+        /// <summary>ObjectHacker's table of routines for a kept record (any value that is not an entity).</summary>
+        public const string KindOfRecord = "ObjectHacker.unknown_kind_record";
+
+        /// <summary>ObjectHacker's table of routines for a kept Mielia entity, through its handle.</summary>
+        public const string KindOfEntity = "ObjectHacker.unknown_kind_entity";
+
+        /// <summary>The protocol every type obeys: a place of it keeps a value of any type.</summary>
+        public const string Unknown = "System.Unknown";
     }
 
     /// <summary>Controller behind <c>Guarded[T, P]</c> / <c>Witnessed[T, P]</c>. It also holds the access policy's
@@ -913,6 +938,7 @@ public static class RuntimeContract
             "type_name",
             "type_kind",
             "type_id",
+            Dispatch.StoredTypeHash,
             "module_name",
             "is_generic",
             "is_in_flight",

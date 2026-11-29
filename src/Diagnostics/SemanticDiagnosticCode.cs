@@ -1044,8 +1044,8 @@ public enum SemanticDiagnosticCode
     /// value of the protocol, whose type is known only at run time.</summary>
     ProtocolRoutineNotDispatchable = 715,
 
-    /// <summary>A value whose type is a type parameter goes into a place that stores a value of a protocol: the type
-    /// hash it would carry is not known where the routine is written.</summary>
+    /// <summary>A value whose type is a type parameter goes into a place that stores a value of a protocol, and the type
+    /// parameter isn't known to obey the protocol.</summary>
     TypeParameterValueIntoProtocolPlace = 716,
 
     /// <summary>A <c>@property</c> routine that is not a member routine with no parameters and a result.</summary>

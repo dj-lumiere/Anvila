@@ -397,7 +397,7 @@ internal sealed class ReflectionTablePass(InstantiationContext ctx, DesugaringCo
             if (pDefault != null && !HoldsTypeParameter(type: pType))
             {
                 text.AppendLine(value: $"    var d{index}_{i}: {t} = {pDefault}");
-                defaultValue = $"Unknown(from: d{index}_{i})";
+                defaultValue = $"as_unknown(value: d{index}_{i})";
             }
 
             text.AppendLine(value:
@@ -415,8 +415,9 @@ internal sealed class ReflectionTablePass(InstantiationContext ctx, DesugaringCo
     private TypeSymbol Described(TypeSymbol type)
     {
         return HoldsTypeParameter(type: type) &&
-               ctx.Registry.LookupType(name: $"{ModuleName}.Unknown") is { } unknown
-            ? unknown
+               ctx.Registry.LookupType(name: Builder.Declaration.RuntimeContract.Dispatch.Unknown) is { } unknown &&
+               ctx.Registry.LookupType(name: Builder.Declaration.RuntimeContract.Dispatch.Dispatched) is { } dispatched
+            ? ctx.Registry.GetOrCreateResolution(genericDef: dispatched, typeArguments: [unknown])
             : type;
     }
 
@@ -444,7 +445,7 @@ internal sealed class ReflectionTablePass(InstantiationContext ctx, DesugaringCo
             }
 
             text.AppendLine(value:
-                $"    {list}.add_last(value: Unknown(from: {subs.Creator(type: type)}({Parser.Parser.ProgramAnnotationArguments(annotation: annotation)})))");
+                $"    {list}.add_last(value: as_unknown(value: {subs.Creator(type: type)}({Parser.Parser.ProgramAnnotationArguments(annotation: annotation)})))");
         }
     }
 
@@ -656,7 +657,7 @@ internal sealed class ReflectionTablePass(InstantiationContext ctx, DesugaringCo
     /// <c>Unknown</c> (an <c>Unknown</c> keeping <c>none</c> when it gives nothing).</summary>
     private void AppendDispatch(StringBuilder text, Substitutions subs, int index, string call, string routine,
         TypeSymbol? returns, List<(string Name, TypeSymbol Type, string? Default)> parameters, bool generic,
-        string keep = "Unknown(from: {0})")
+        string keep = "as_unknown(value: {0})")
     {
         text.AppendLine(value: $"    if index == {index}");
         if (generic)
@@ -697,7 +698,7 @@ internal sealed class ReflectionTablePass(InstantiationContext ctx, DesugaringCo
 
                 string call = r.Kind == RoutineKind.CommonRoutine
                     ? $"{subs.Type(type: o.Declared)}.{r.Name}"
-                    : $"target.kept_as[{self}]().{r.Name}";
+                    : $"target.value.to[{self}]().{r.Name}";
                 AppendDispatch(text: text, subs: subs, index: i, call: call, routine: DisplayNameOf(info: r)!,
                     returns: r.ReturnType, parameters: DescribeParameters(info: r), generic: IsGeneric(info: r));
             }
@@ -731,7 +732,7 @@ internal sealed class ReflectionTablePass(InstantiationContext ctx, DesugaringCo
                 string keep = r == null && o.Declared is EntityTypeSymbol &&
                               !ReferenceEquals(objA: o.Value, objB: o.Declared)
                     ? $"entity_unknown[{subs.Type(type: o.Declared)}](value: {{0}})"
-                    : "Unknown(from: {0})";
+                    : "as_unknown(value: {0})";
                 AppendDispatch(text: text, subs: subs, index: i, call: self, routine: o.Declared.Name,
                     returns: o.Value, parameters: parameters, generic: r != null && IsGeneric(info: r), keep: keep);
             }

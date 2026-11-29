@@ -494,6 +494,17 @@ public sealed partial class SemanticVerifier
                     typeArgs: typeArgs);
             }
 
+            // No conversion of the family fits, and the receiver's type has a routine of the name written for any type
+            // argument (`Dispatched[P].to[T]` of a stored value): that one takes the call.
+            if (chosen == null && OwnGenericMemberRoutine(owner: objectType, name: generic.MemberRoutineName) is
+                { } own)
+            {
+                return AnalyzeGenericReceiverMemberRoutineCall(generic: generic,
+                    objectType: objectType,
+                    memberRoutine: own,
+                    typeArgs: typeArgs);
+            }
+
             if (chosen == null)
             {
                 ReportSpecializationNotFound(name: generic.MemberRoutineName, owner: objectType,
@@ -606,6 +617,19 @@ public sealed partial class SemanticVerifier
         GenericMemberRoutineCallExpression generic, TypeSymbol objectType,
         RoutineInfo memberRoutine, List<TypeSymbol> typeArgs)
     {
+        // `to` gives a copy of the stored value, and a Revare entity has one original: it is reached in its place.
+        if (memberRoutine.Name == ToConversionName && typeArgs is [EntityTypeSymbol entityArm] &&
+            _registry.Rules.ChecksAccessTokens &&
+            Declaration.TypeRegistry.DispatchedProtocol(type: objectType) is { } storedProtocol)
+        {
+            ReportError(code: SemanticDiagnosticCode.SpecializationNotFound,
+                message: $"`to[{entityArm.Name}]()` gives a copy of the value a '{storedProtocol.Name}' keeps, and " +
+                         $"'{entityArm.Name}' is an entity, which has one original. Reach it where it is kept: " +
+                         $"`when ... is {entityArm.Name} as name`.",
+                location: generic.Location);
+            return ErrorTypeSymbol.Instance;
+        }
+
         generic.LoweringKind = ClassifyMemberRoutineCall(memberRoutine: memberRoutine);
 
         // Resolve the memberRoutine's generics from the explicit type arguments BEFORE analyzing the
@@ -1662,5 +1686,22 @@ public sealed partial class SemanticVerifier
         isFloat = false;
         return llvmType.Length > 1 && llvmType[0] == 'i' &&
                int.TryParse(s: llvmType.AsSpan(start: 1), result: out width) && width > 0;
+    }
+
+    /// <summary>A routine of a stored value of a protocol with type parameters of its own and no fixed bracket
+    /// (<c>Dispatched[P].to[T]</c>), or null.</summary>
+    private RoutineInfo? OwnGenericMemberRoutine(TypeSymbol owner, string name)
+    {
+        if (Declaration.TypeRegistry.DispatchedProtocol(type: owner) == null)
+        {
+            return null;
+        }
+
+        var candidates = new List<RoutineInfo>();
+        _registry.CollectMemberRoutineCandidates(type: owner, memberRoutineName: name, candidates: candidates);
+        return candidates.FirstOrDefault(predicate: r => !r.IsSpecialization && r.GenericParameters is { Count: > 0 } &&
+                                                         r.OwnerType is not ProtocolTypeSymbol &&
+                                                         Declaration.TypeRegistry.DispatchedProtocol(type: r.OwnerType) != null ||
+                                                         r.OwnerType?.Name == Declaration.RuntimeContract.Dispatch.Dispatched);
     }
 }

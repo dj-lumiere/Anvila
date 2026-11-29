@@ -907,7 +907,8 @@ public sealed partial class SemanticVerifier
             TypeSymbol paramType;
             if (param.Type != null)
             {
-                paramType = ResolveType(typeExpr: param.Type);
+                // A lambda has no type parameters, so a protocol written for one of its parameters is a stored value.
+                paramType = _typeResolver.ResolveStoredType(typeExpr: param.Type);
             }
             else if (expectedParamTypes != null && pi < expectedParamTypes.Count)
             {

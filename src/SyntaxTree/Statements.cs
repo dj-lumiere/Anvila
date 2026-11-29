@@ -1004,7 +1004,12 @@ public record TypePattern(
     TypeExpression Type,
     string? VariableName,
     List<DestructuringBinding>? Bindings,
-    SourceLocation Location) : Pattern(Location: Location);
+    SourceLocation Location) : Pattern(Location: Location)
+{
+    /// <summary>The type the analysis gave the name the pattern binds (<see cref="VariableName"/>). In a routine written
+    /// for any type it is the arm's own type, and a copy of the routine binds the name as that type.</summary>
+    public TypeModel.Types.TypeSymbol? BoundType { get; set; }
+}
 
 /// <summary>
 /// A buildtime type-splice pattern: <c>is ${m.type} x</c> inside an <c>expand m in branchof(T)</c>.

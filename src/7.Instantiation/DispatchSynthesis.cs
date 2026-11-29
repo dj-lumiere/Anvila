@@ -18,12 +18,13 @@ namespace Builder.Instantiation;
 internal sealed class DispatchSynthesis(TypeRegistry registry)
 {
     /// <summary>The bodies written, with the routine each belongs to.</summary>
-    public List<(RoutineInfo Routine, Statement Body)> Run()
+    /// <param name="include">Which stored protocol values to write the routines of: all when null.</param>
+    public List<(RoutineInfo Routine, Statement Body)> Run(Func<RecordTypeSymbol, bool>? include = null)
     {
         var bodies = new List<(RoutineInfo Routine, Statement Body)>();
         foreach (RecordTypeSymbol dispatched in registry.DispatchedTypes.ToList())
         {
-            if (TypeRegistry.DispatchedProtocol(type: dispatched) == null)
+            if (TypeRegistry.DispatchedProtocol(type: dispatched) == null || include?.Invoke(arg: dispatched) == false)
             {
                 continue;
             }
@@ -37,6 +38,18 @@ internal sealed class DispatchSynthesis(TypeRegistry registry)
                 {
                     RuntimeContract.Destroy => DestructBody(arms: arms, loc: loc),
                     RuntimeContract.Duplication.Share => ShareBody(arms: arms, loc: loc),
+                    "eq" when TypeRegistry.IsUnknownProtocol(protocol: TypeRegistry.DispatchedProtocol(type: dispatched))
+                        => EqBody(arms: arms, loc: loc),
+                    RuntimeContract.Dispatch.KeptKind => KeptKindBody(arms: arms, loc: loc),
+                    RuntimeContract.Dispatch.KeptAt => new ReturnStatement(
+                        Value: new MemberExpression(Object: new IdentifierExpression(Name: "me", Location: loc),
+                            MemberName: RuntimeContract.Dispatch.Address,
+                            Location: loc),
+                        Location: loc),
+                    "ne" when TypeRegistry.IsUnknownProtocol(protocol: TypeRegistry.DispatchedProtocol(type: dispatched))
+                        => NeBody(loc: loc),
+                    "hash" when TypeRegistry.IsUnknownProtocol(protocol: TypeRegistry.DispatchedProtocol(type: dispatched))
+                        => HashBody(arms: arms, loc: loc),
                     _ => CallBody(routine: routine, arms: arms, loc: loc)
                 };
                 bodies.Add(item: (routine, body as BlockStatement ?? new BlockStatement(Statements: [body], Location: loc)));
@@ -72,6 +85,176 @@ internal sealed class DispatchSynthesis(TypeRegistry registry)
                 ? [new ReturnStatement(Value: call, Location: loc)]
                 : [new ExpressionStatement(Expression: call, Location: loc), new ReturnStatement(Value: null, Location: loc)];
         }, noArm: () => NoTypeStored(routine: routine, loc: loc));
+    }
+
+    /// <summary>
+    /// <c>==</c> of two values of any type: false when their types differ, else that type's own <c>eq</c> on the two
+    /// values where they are kept. A type without <c>==</c> stops the program, naming the type.
+    /// </summary>
+    private Statement EqBody(IReadOnlyList<TypeSymbol> arms, SourceLocation loc)
+    {
+        var differ = new BinaryExpression(
+            Left: new MemberExpression(Object: new IdentifierExpression(Name: "me", Location: loc),
+                MemberName: RuntimeContract.Dispatch.TypeHash,
+                Location: loc),
+            Operator: BinaryOperator.NotEqual,
+            Right: new MemberExpression(Object: new IdentifierExpression(Name: "you", Location: loc),
+                MemberName: RuntimeContract.Dispatch.TypeHash,
+                Location: loc),
+            Location: loc);
+        var statements = new List<Statement>
+        {
+            new IfStatement(Condition: differ,
+                ThenStatement: new BlockStatement(
+                    Statements:
+                    [
+                        new ReturnStatement(
+                            Value: new LiteralExpression(Value: false, LiteralType: TokenType.False, Location: loc),
+                            Location: loc)
+                    ],
+                    Location: loc),
+                ElseStatement: null,
+                Location: loc)
+        };
+        statements.Add(item: Switch(arms: arms, loc: loc, arm: arm =>
+        {
+            if (!registry.TypeObeysProtocol(type: TypeRegistry.DispatchArmEntity(type: arm) ?? arm,
+                    protocolName: "Equatable"))
+            {
+                return [Missing(operation: "==", arm: arm, loc: loc)];
+            }
+
+            // Each value is read into a name first: the other one is handed where a view of it is taken.
+            const string mine = "__dispatched_mine";
+            const string yours = "__dispatched_yours";
+            var call = new CallExpression(
+                Callee: new MemberExpression(Object: new IdentifierExpression(Name: mine, Location: loc),
+                    MemberName: "eq",
+                    Location: loc),
+                Arguments:
+                [
+                    new NamedArgumentExpression(Name: "you",
+                        Value: new IdentifierExpression(Name: yours, Location: loc),
+                        Location: loc)
+                ],
+                Location: loc);
+            return
+            [
+                Local(name: mine, value: ValueAt(arm: arm, loc: loc), loc: loc),
+                Local(name: yours, value: ValueAt(arm: arm, loc: loc, owner: "you"), loc: loc),
+                new ReturnStatement(Value: call, Location: loc)
+            ];
+        }, noArm: () => new ReturnStatement(
+            Value: new LiteralExpression(Value: true, LiteralType: TokenType.True, Location: loc),
+            Location: loc)));
+        return new BlockStatement(Statements: statements, Location: loc);
+    }
+
+    /// <summary>
+    /// ObjectHacker's table of routines for the kept value's type: on each arm the table for that type, a Mielia
+    /// entity's through its handle.
+    /// </summary>
+    private static Statement KeptKindBody(IReadOnlyList<TypeSymbol> arms, SourceLocation loc)
+    {
+        return Switch(arms: arms, loc: loc, arm: arm =>
+        {
+            (string helper, TypeSymbol typeArgument) = TypeRegistry.DispatchArmEntity(type: arm) is { } entity
+                ? (RuntimeContract.Dispatch.KindOfEntity, (TypeSymbol)entity)
+                : (RuntimeContract.Dispatch.KindOfRecord, arm);
+            string bare = helper[(helper.LastIndexOf(value: '.') + 1)..];
+            return [new ReturnStatement(Value: Helper(name: bare, typeArgument: typeArgument, loc: loc), Location: loc)];
+        }, noArm: () => new ThrowStatement(
+            Error: new CallExpression(Callee: new IdentifierExpression(Name: "NotImplementedError", Location: loc),
+                Arguments:
+                [
+                    new NamedArgumentExpression(Name: "feature",
+                        Value: new LiteralExpression(Value: "an Unknown no value was put into",
+                            LiteralType: TokenType.TextLiteral,
+                            Location: loc),
+                        Location: loc)
+                ],
+                Location: loc),
+            Location: loc,
+            IsFatal: true));
+    }
+
+    /// <summary><c>!=</c> of two values of any type: <c>not me.eq(you: you)</c>.</summary>
+    private static Statement NeBody(SourceLocation loc)
+    {
+        var eq = new CallExpression(
+            Callee: new MemberExpression(Object: new IdentifierExpression(Name: "me", Location: loc), MemberName: "eq",
+                Location: loc),
+            Arguments:
+            [
+                new NamedArgumentExpression(Name: "you", Value: new IdentifierExpression(Name: "you", Location: loc),
+                    Location: loc)
+            ],
+            Location: loc);
+        return new BlockStatement(
+            Statements:
+            [
+                new ReturnStatement(Value: new UnaryExpression(Operator: UnaryOperator.Not, Operand: eq, Location: loc),
+                    Location: loc)
+            ],
+            Location: loc);
+    }
+
+    /// <summary>
+    /// The keyed hash of a value of any type: that type's own <c>hash</c>. A type without one stops the program,
+    /// naming the type.
+    /// </summary>
+    private Statement HashBody(IReadOnlyList<TypeSymbol> arms, SourceLocation loc)
+    {
+        return Switch(arms: arms, loc: loc, arm: arm =>
+        {
+            if (!registry.TypeObeysProtocol(type: TypeRegistry.DispatchArmEntity(type: arm) ?? arm,
+                    protocolName: "Hashable"))
+            {
+                return [Missing(operation: "hash", arm: arm, loc: loc)];
+            }
+
+            var call = new CallExpression(
+                Callee: new MemberExpression(Object: ValueAt(arm: arm, loc: loc), MemberName: "hash", Location: loc),
+                Arguments:
+                [
+                    new NamedArgumentExpression(Name: "k0", Value: new IdentifierExpression(Name: "k0", Location: loc),
+                        Location: loc),
+                    new NamedArgumentExpression(Name: "k1", Value: new IdentifierExpression(Name: "k1", Location: loc),
+                        Location: loc)
+                ],
+                Location: loc);
+            return [new ReturnStatement(Value: call, Location: loc)];
+        }, noArm: () => new ReturnStatement(
+            Value: new LiteralExpression(Value: "0", LiteralType: TokenType.U64Literal, Location: loc),
+            Location: loc));
+    }
+
+    /// <summary><c>var name = value</c>.</summary>
+    private static Statement Local(string name, Expression value, SourceLocation loc)
+    {
+        return new DeclarationStatement(
+            Declaration: new VariableDeclaration(Name: name, Type: null, Initializer: value,
+                Visibility: VisibilityModifier.Open, Location: loc),
+            Location: loc);
+    }
+
+    /// <summary>The program stops: the kept value's type has no <paramref name="operation"/>.</summary>
+    private static Statement Missing(string operation, TypeSymbol arm, SourceLocation loc)
+    {
+        var error = new CallExpression(Callee: new IdentifierExpression(Name: "StoredOperationError", Location: loc),
+            Arguments:
+            [
+                new NamedArgumentExpression(Name: "operation",
+                    Value: new LiteralExpression(Value: operation, LiteralType: TokenType.TextLiteral, Location: loc),
+                    Location: loc),
+                new NamedArgumentExpression(Name: "type_name",
+                    Value: new LiteralExpression(Value: (TypeRegistry.DispatchArmEntity(type: arm) ?? arm).Name,
+                        LiteralType: TokenType.TextLiteral,
+                        Location: loc),
+                    Location: loc)
+            ],
+            Location: loc);
+        return new ThrowStatement(Error: error, Location: loc, IsFatal: true);
     }
 
     /// <summary>
@@ -227,9 +410,16 @@ internal sealed class DispatchSynthesis(TypeRegistry registry)
 
     /// <summary>The receiver of an arm's call: a write token on the Revare entity at the address, or the record or
     /// Mielia entity's handle read where it is kept.</summary>
-    private static Expression Token(TypeSymbol arm, SourceLocation loc)
+    private static Expression Token(TypeSymbol arm, SourceLocation loc, string owner = "me")
     {
-        Expression token = Helper(name: RuntimeContract.Dispatch.ModifyAt, typeArgument: arm, loc: loc);
+        // A choice, a flags type, a variant, a crashable or a routine value is read as a copy: only a record reads where
+        // it is kept.
+        if (arm is not EntityTypeSymbol && arm.Category != TypeModel.Enums.TypeCategory.Record)
+        {
+            return Helper(name: RuntimeContract.Dispatch.CopyOut, typeArgument: arm, loc: loc, owner: owner);
+        }
+
+        Expression token = Helper(name: RuntimeContract.Dispatch.ModifyAt, typeArgument: arm, loc: loc, owner: owner);
         if (arm is EntityTypeSymbol)
         {
             return token;
@@ -241,6 +431,16 @@ internal sealed class DispatchSynthesis(TypeRegistry registry)
             Callee: new MemberExpression(Object: token, MemberName: RuntimeContract.ReadInPlace, Location: loc),
             Arguments: [],
             Location: loc);
+    }
+
+    /// <summary>The value itself where it is kept, for a routine every type has of its own (<c>eq</c>, <c>hash</c>): a
+    /// token is a record with such routines too, which don't reach the value. A Revare entity is read in place, a
+    /// record or a Mielia entity's handle as <see cref="Token"/> reads it.</summary>
+    private static Expression ValueAt(TypeSymbol arm, SourceLocation loc, string owner = "me")
+    {
+        return arm is EntityTypeSymbol
+            ? Helper(name: RuntimeContract.Dispatch.EntityAt, typeArgument: arm, loc: loc, owner: owner)
+            : Token(arm: arm, loc: loc, owner: owner);
     }
 
     /// <summary>Whether an arm's value is a record kept in memory of its own: not a Revare entity, and not a Mielia
@@ -257,8 +457,8 @@ internal sealed class DispatchSynthesis(TypeRegistry registry)
         return arm is not EntityTypeSymbol;
     }
 
-    /// <summary><c>helper[T](at: me.address)</c>.</summary>
-    private static Expression Helper(string name, TypeSymbol typeArgument, SourceLocation loc)
+    /// <summary><c>helper[T](at: me.address)</c>, or the address of <paramref name="owner"/>.</summary>
+    private static Expression Helper(string name, TypeSymbol typeArgument, SourceLocation loc, string owner = "me")
     {
         return new GenericMemberRoutineCallExpression(Object: new IdentifierExpression(Name: name, Location: loc),
             MemberRoutineName: name,
@@ -272,7 +472,7 @@ internal sealed class DispatchSynthesis(TypeRegistry registry)
             Arguments:
             [
                 new NamedArgumentExpression(Name: "at",
-                    Value: new MemberExpression(Object: new IdentifierExpression(Name: "me", Location: loc),
+                    Value: new MemberExpression(Object: new IdentifierExpression(Name: owner, Location: loc),
                         MemberName: RuntimeContract.Dispatch.Address,
                         Location: loc),
                     Location: loc)
