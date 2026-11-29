@@ -460,13 +460,6 @@ internal sealed class ErrorHandlingVariantPass(DesugaringContext ctx)
             return false;
         }
 
-        // A universal routine written once per kind of type has no recovery variant
-        // (TypeRegistry.IsKindSplitUniversal): the call stays plain.
-        if (call.ResolvedRoutine is { } kindSplit && registry.IsKindSplitUniversal(routine: kindSplit))
-        {
-            return false;
-        }
-
         return registry.CanFailUnderRecovery(routine: call.ResolvedRoutine) &&
                (!_passesOnValuesOnly || call.ResolvedRoutine is { IsFailable: false, HasThrow: false } ||
                 FailableValues.HandsFailableValue(call: call));

@@ -1810,7 +1810,7 @@ public sealed partial class TypeRegistry
         variants.Add(item: incoming);
     }
 
-    private static string ConstraintKey(RoutineInfo routine)
+    internal static string ConstraintKey(RoutineInfo routine)
     {
         return string.Join(separator: "&",
             values: (routine.GenericConstraints ?? [])
@@ -1901,6 +1901,45 @@ public sealed partial class TypeRegistry
             value: out List<RoutineInfo>? variants)
             ? variants
             : [routine];
+    }
+
+    /// <summary>
+    /// The body <paramref name="routine"/> takes when it is written once per kind of type: a definition is its own
+    /// body, a routine made from one takes the body for its owner's kind (<see cref="SelectKindVariant"/>).
+    /// <paramref name="routine"/> itself when it is not split.
+    /// </summary>
+    public RoutineInfo KindBodyOf(RoutineInfo routine)
+    {
+        return routine.GenericDefinition is { } definition && !ReferenceEquals(objA: definition, objB: routine) &&
+               HasKindVariants(routine: routine)
+            ? SelectKindVariant(routine: definition, owner: routine.OwnerType)
+            : routine;
+    }
+
+    /// <summary>The definition a routine made from a generic one takes its body from (<see cref="KindBodyOf"/>), or
+    /// null when <paramref name="routine"/> is a definition itself.</summary>
+    public RoutineInfo? BodyDefinitionOf(RoutineInfo routine)
+    {
+        if (routine.GenericDefinition is not { } definition || ReferenceEquals(objA: definition, objB: routine))
+        {
+            return null;
+        }
+
+        // A body that is the routine itself (a written body made concrete in place) is not a definition to go up to.
+        RoutineInfo body = KindBodyOf(routine: routine);
+        return ReferenceEquals(objA: body, objB: routine) ? definition : body;
+    }
+
+    /// <summary>
+    /// The key the recovery index files <paramref name="routine"/> under: its registry key, and for a routine written
+    /// once per kind of type the <c>needs</c> of the body it takes, so each body has its own variants.
+    /// </summary>
+    public string RecoveryBaseKey(RoutineInfo routine)
+    {
+        string key = RealmRoutineKey(routine: routine);
+        return HasKindVariants(routine: routine) && routine.Name != RuntimeContract.Emit
+            ? $"{key}@{ConstraintKey(routine: KindBodyOf(routine: routine))}"
+            : key;
     }
 
     /// <summary>Whether <paramref name="routine"/> has kind-split implementations (see <see cref="SelectKindVariant"/>).</summary>
@@ -2170,7 +2209,7 @@ public sealed partial class TypeRegistry
     {
         if (variant is { RecoveryOf: { } recovered, Recovery: { } kind })
         {
-            _recoveryVariants[key: (RealmRoutineKey(routine: recovered), kind)] = variant;
+            _recoveryVariants[key: (RecoveryBaseKey(routine: recovered), kind)] = variant;
         }
     }
 
@@ -2194,7 +2233,7 @@ public sealed partial class TypeRegistry
         // The routine's own variant first (generated from its own body when it has one: a protocol
         // default re-homed onto an implementer has a concrete body of its own), then its definition's,
         // substituted.
-        string recoveredKey = RealmRoutineKey(routine: recovered);
+        string recoveredKey = RecoveryBaseKey(routine: recovered);
         if (_recoveryVariants.TryGetValue(key: (recoveredKey, kind), value: out RoutineInfo? own) ||
             EnsureRecoveryVariants?.Invoke(arg: recovered) == true &&
             _recoveryVariants.TryGetValue(key: (recoveredKey, kind), value: out own))
@@ -2209,7 +2248,9 @@ public sealed partial class TypeRegistry
             return found;
         }
 
-        return recovered.GenericDefinition is { } definition && !ReferenceEquals(objA: definition, objB: recovered) &&
+        // The definition whose body this routine takes: for a routine written once per kind of type, the one for
+        // its owner's kind.
+        return BodyDefinitionOf(routine: recovered) is { } definition &&
                EnsureRecoveryVariants?.Invoke(arg: definition) == true
             ? FindRecoveryVariant(recovered: recovered, kind: kind)
             : null;
@@ -2298,7 +2339,7 @@ public sealed partial class TypeRegistry
             return LookupRecoveryVariant(recovered: ownShaped, kind: kind);
         }
 
-        string recoveredKey = RealmRoutineKey(routine: recovered);
+        string recoveredKey = RecoveryBaseKey(routine: recovered);
         if (_recoveryVariants.TryGetValue(key: (recoveredKey, kind), value: out RoutineInfo? variant))
         {
             return variant;
@@ -2306,7 +2347,7 @@ public sealed partial class TypeRegistry
 
         // A routine of a concrete owner, or a concrete instance of a generic routine: substitute the
         // definition's variant the same way and remember it.
-        if (recovered.GenericDefinition is not { } definition || ReferenceEquals(objA: definition, objB: recovered) ||
+        if (BodyDefinitionOf(routine: recovered) is not { } definition ||
             FindRecoveryVariant(recovered: definition, kind: kind) is not { } definitionVariant ||
             !VariantOfSameKind(recovered: recovered, definitionVariant: definitionVariant))
         {

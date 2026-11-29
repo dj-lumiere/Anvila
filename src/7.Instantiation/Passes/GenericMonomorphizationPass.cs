@@ -1872,8 +1872,9 @@ public sealed class GenericMonomorphizationPass(DesugaringContext ctx)
 
             // A routine written for every type of a kind (`routine T.hash(...) needs ChoiceType T`) is a derive
             // template: its body is cloned and analyzed per owner (MaterializeDeriveTemplateBodyIfNeeded), not
-            // instantiated from the unanalyzed source.
-            if (r.GenericDefinition.OwnerType is GenericParameterTypeSymbol &&
+            // instantiated from the unanalyzed source. Its recovery variant is not: that body is the variant built
+            // from the source.
+            if (!r.IsRecoveryVariant && r.GenericDefinition.OwnerType is GenericParameterTypeSymbol &&
                 r.OwnerType is { IsGenericDefinition: false } owner and not GenericParameterTypeSymbol &&
                 _ctx.Registry.GetDeriveTemplate(name: r.Name, arity: r.Parameters.Count, forType: owner) != null)
             {

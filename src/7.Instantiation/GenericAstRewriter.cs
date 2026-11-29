@@ -895,19 +895,10 @@ internal static class GenericAstRewriter
         /// The variant of <paramref name="resolved"/> a call bound to a recovery variant takes once its target is
         /// concrete. A target that cannot fail (`T(from: x)` that became the widening `S64(from: S32)`) has no
         /// variant: the call is the plain one, and its value is wrapped as the success (<see cref="AsRecoveredSuccess"/>).
-        /// So is a routine written once per kind of type whose variant belongs to another kind.
         /// </summary>
         internal RoutineInfo? RecoveryVariantOrPlain(RoutineInfo resolved, RecoveryKind kind)
         {
-            // A routine written once per kind of type has no variant when it is universal
-            // (TypeRegistry.IsKindSplitUniversal) or the variant was built for another kind
-            // (TypeRegistry.FindRecoveryVariant): the call stays plain, and a failure inside it stops there.
-            if (Registry!.IsKindSplitUniversal(routine: resolved))
-            {
-                return resolved;
-            }
-
-            RoutineInfo? variant = Registry.LookupRecoveryVariant(recovered: resolved, kind: kind);
+            RoutineInfo? variant = Registry!.LookupRecoveryVariant(recovered: resolved, kind: kind);
             return variant ?? (Registry.CanFailUnderRecovery(routine: resolved) && !Registry.HasKindVariants(routine: resolved)
                 ? null
                 : resolved);

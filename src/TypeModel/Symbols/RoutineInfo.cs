@@ -179,6 +179,14 @@ public sealed class RoutineInfo
         if (Recovery is { } recovery)
         {
             baseName = $"{baseName}?{RecoveryKeyword(kind: recovery)}";
+            // A routine written once per kind of type (`List[T].view_at` for any value and for an entity) has one
+            // key for all its bodies. Each body's variant is its own routine, told apart by the `needs` it was
+            // written with.
+            if (TypeRegistry.IsKindVariant(routine: this) &&
+                GenericConstraints is { Count: > 0 })
+            {
+                baseName = $"{baseName}@{TypeRegistry.ConstraintKey(routine: this)}";
+            }
         }
 
         if (TypeArguments is { Count: > 0 })

@@ -42,6 +42,21 @@ public sealed partial class SemanticVerifier
     private void StoreRoutineBody(RoutineInfo routine, Statement body)
     {
         _routineBodies[key: routine.RegistryKey] = body;
+        StoreKindBody(routine: routine, body: body);
+    }
+
+    /// <summary>
+    /// The bodies of routines written once per kind of type, by recovery key (<see cref="TypeRegistry.RecoveryBaseKey"/>):
+    /// such routines share one registry key, so <see cref="_routineBodies"/> holds one of their bodies only.
+    /// </summary>
+    private readonly Dictionary<string, Statement> _kindRoutineBodies = new(comparer: StringComparer.Ordinal);
+
+    private void StoreKindBody(RoutineInfo routine, Statement body)
+    {
+        if (Builder.Declaration.TypeRegistry.IsKindVariant(routine: routine) && _registry.HasKindVariants(routine: routine))
+        {
+            _kindRoutineBodies[key: _registry.RecoveryBaseKey(routine: routine)] = body;
+        }
     }
 
     /// <summary>
@@ -132,8 +147,9 @@ public sealed partial class SemanticVerifier
 
         // Record the base routine's body for ON-DEMAND variant synthesis: the first `try`/`check`
         // of it (TypeRegistry.LookupRecoveryVariant) generates its variants from this body
-        // (EnsureRecoveryVariantsForBase). Keyed by the base RegistryKey.
-        _registry.DeferredVariantBases[key: routineInfo.RegistryKey] =
+        // (EnsureRecoveryVariantsForBase). Keyed by the base's recovery key (a routine written once per kind of
+        // type keeps one body per kind).
+        _registry.DeferredVariantBases[key: _registry.RecoveryBaseKey(routine: routineInfo)] =
             (routineInfo, decl.Body, !hasDirect);
 
         // ITERATOR `emit` stays EAGER and is owned END-TO-END by the existing pipeline (a `for` loop steps
@@ -202,7 +218,7 @@ public sealed partial class SemanticVerifier
         if (baseRoutine is { OwnerType: ProtocolTypeSymbol, IsFailable: true } or
             { OwnerType: GenericParameterTypeSymbol, IsSynthesized: true, IsFailable: true })
         {
-            if (_synthesizedVariantBases.Add(item: baseRoutine.RegistryKey))
+            if (_synthesizedVariantBases.Add(item: _registry.RecoveryBaseKey(routine: baseRoutine)))
             {
                 // Both keywords: under `check` the concrete routine's own error must come through, not the
                 // absent-value error a `try` stub would leave.
@@ -230,10 +246,10 @@ public sealed partial class SemanticVerifier
     /// </summary>
     private bool EnsureVariantsSynthesizedForBase(RoutineInfo baseRoutine)
     {
-        if (!_registry.DeferredVariantBases.TryGetValue(key: baseRoutine.RegistryKey,
+        if (!_registry.DeferredVariantBases.TryGetValue(key: _registry.RecoveryBaseKey(routine: baseRoutine),
                 value: out (RoutineInfo baseRoutine, Statement body, bool pessimistic) deferred) &&
-            !(baseRoutine.GenericDefinition is { } baseDef &&
-              _registry.DeferredVariantBases.TryGetValue(key: baseDef.RegistryKey,
+            !(_registry.BodyDefinitionOf(routine: baseRoutine) is { } baseDef &&
+              _registry.DeferredVariantBases.TryGetValue(key: _registry.RecoveryBaseKey(routine: baseDef),
                   value: out deferred)))
         {
             // Not in the pre-registered index (e.g. a `Type!(from_text:)` constructor whose declaration
@@ -246,8 +262,19 @@ public sealed partial class SemanticVerifier
             // the variant exactly as cold does — else the inner rewrite fails and the user variant calls
             // the raw failable form, crashing on the recoverable path.
             // A variant's arm extraction (`sv.to![S64]()`) has the body the builder mints for it.
+            // A routine written once per kind of type takes the body for its kind, from the definition it was made from.
+            RoutineInfo kindBase = _registry.HasKindVariants(routine: baseRoutine)
+                ? _registry.BodyDefinitionOf(routine: baseRoutine) ?? baseRoutine
+                : baseRoutine;
             Statement? collectedBody = BuildVariantArmExtractorBody(extractor: baseRoutine);
-            if (collectedBody == null && !_routineBodies.TryGetValue(key: baseRoutine.RegistryKey,
+            if (collectedBody == null && !ReferenceEquals(objA: kindBase, objB: baseRoutine) &&
+                _kindRoutineBodies.TryGetValue(key: _registry.RecoveryBaseKey(routine: kindBase), value: out collectedBody))
+            {
+                baseRoutine = kindBase;
+            }
+
+            if (collectedBody == null && !_kindRoutineBodies.TryGetValue(key: _registry.RecoveryBaseKey(routine: baseRoutine),
+                    value: out collectedBody) && !_routineBodies.TryGetValue(key: baseRoutine.RegistryKey,
                     value: out collectedBody) && (_memo.WarmStdlibRoutineBodies == null ||
                                                   !_memo.WarmStdlibRoutineBodies.TryGetValue(
                                                       key: baseRoutine.RegistryKey,
@@ -260,7 +287,7 @@ public sealed partial class SemanticVerifier
             deferred = (baseRoutine, collectedBody, !hasDirect);
         }
 
-        if (_synthesizedVariantBases.Add(item: deferred.baseRoutine.RegistryKey))
+        if (_synthesizedVariantBases.Add(item: _registry.RecoveryBaseKey(routine: deferred.baseRoutine)))
         {
             var generator = new ErrorHandlingGenerator(registry: _registry);
             ErrorHandlingResult result = generator.GenerateVariants(routine: deferred.baseRoutine,
@@ -476,7 +503,7 @@ public sealed partial class SemanticVerifier
             return false;
         }
 
-        if (_synthesizedVariantBases.Add(item: routine.RegistryKey))
+        if (_synthesizedVariantBases.Add(item: _registry.RecoveryBaseKey(routine: routine)))
         {
             ErrorHandlingResult result = new ErrorHandlingGenerator(registry: _registry).GenerateVariants(
                 routine: routine,
@@ -772,6 +799,8 @@ public sealed partial class SemanticVerifier
                 {
                     _routineBodies[key: routineInfo.RegistryKey] = decl.Body;
                 }
+
+                StoreKindBody(routine: routineInfo, body: decl.Body);
             }
         }
     }
@@ -1030,6 +1059,14 @@ public sealed partial class SemanticVerifier
                                              own.OwnerType is { } ownOwner && ownOwner.Realm != _registry.AmbientRealm))
         {
             return _registry.GetRoutineByExactKey(registryKey: own.RegistryKey) ?? own;
+        }
+
+        // A routine written once per kind of type shares its key with its siblings, and the registry holds one of
+        // them: the info registered for the declaration is its own body's.
+        if (decl.ResolvedInfo is { } kindBody && Builder.Declaration.TypeRegistry.IsKindVariant(routine: kindBody) &&
+            _registry.HasKindVariants(routine: kindBody))
+        {
+            return kindBody;
         }
 
         // A creator (`routine Int!(text: Text)`) has no member name to look up by: the info registered for
