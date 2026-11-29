@@ -338,6 +338,10 @@ internal sealed class PatternLoweringPass(PostprocessingContext ctx) : AstRewrit
                     subject: subject,
                     subjectType: subjectType,
                     isElseNarrowed: isElseNarrowed);
+                if (innerCond is LiteralExpression { Value: false })
+                {
+                    continue;
+                }
 
                 Statement guardIf = new IfStatement(Condition: gp.Guard,
                     ThenStatement: clause.Body,
@@ -359,6 +363,13 @@ internal sealed class PatternLoweringPass(PostprocessingContext ctx) : AstRewrit
                 subject: subject,
                 subjectType: subjectType,
                 isElseNarrowed: isElseNarrowed);
+
+            // A clause decided at build time never to match (`is S64 as n` in a body made for `Pt`) is left out: its
+            // body reads a binding that is never made.
+            if (cond is LiteralExpression { Value: false })
+            {
+                continue;
+            }
 
             Statement body = PrependBinding(binding: binding, body: clause.Body, loc: loc);
 
@@ -490,6 +501,10 @@ internal sealed class PatternLoweringPass(PostprocessingContext ctx) : AstRewrit
             // Entity `is T`: RV entities have no subtyping, so it is BUILDTIME-decidable (same concrete
             // type = always match, different = never) — lowerable to a constant condition + optional binding.
             TypePattern when subjectType is EntityTypeSymbol => true,
+
+            // Any other concrete type (`when x is S64 as n` in a body made for `S64` from `x: Unknown`): decided at
+            // build time the same way.
+            TypePattern when IsBuildtimeTypeSubject(subjectType: subjectType) => true,
 
             // The single un-fanned `is Crashable` arm on a carrier (CrashableExpansionPass no longer fans it
             // per-type; it rewrites the arm body to CrashableDispatchExpression and keeps ONE CrashablePattern).
@@ -700,7 +715,7 @@ internal sealed class PatternLoweringPass(PostprocessingContext ctx) : AstRewrit
                     loc: loc,
                     boolType: boolType);
 
-            case TypePattern tp when subjectType is EntityTypeSymbol:
+            case TypePattern tp when subjectType is EntityTypeSymbol || IsBuildtimeTypeSubject(subjectType: subjectType):
                 return GetEntityTypePatternCondition(tp: tp,
                     subject: subject,
                     subjectType: subjectType,
@@ -920,7 +935,9 @@ internal sealed class PatternLoweringPass(PostprocessingContext ctx) : AstRewrit
         TypeSymbol? boolType)
     {
         TypeSymbol? target = tp.Type.ResolvedType ?? ctx.Registry.LookupType(name: tp.Type.Name);
-        bool same = target != null && subjectType?.FullName == target.FullName;
+        // A Mielia entity is held through its handle: `is Hero` on a `Roamed[Hero]` is the same type.
+        bool same = target != null && subjectType != null &&
+                    Unroamed(type: subjectType).FullName == Unroamed(type: target).FullName;
         if (same)
         {
             // Always matches; bind `is T name` to the subject (already this exact type).
@@ -1098,6 +1115,27 @@ internal sealed class PatternLoweringPass(PostprocessingContext ctx) : AstRewrit
         return new MemberExpression(Object: subject,
             MemberName: Declaration.RuntimeContract.Carrier.PresentField,
             Location: loc) { ResolvedType = boolType };
+    }
+
+    /// <summary>
+    /// Whether an <c>is T</c> on a subject of <paramref name="subjectType"/> is decided at build time, as for an entity:
+    /// a concrete record, tuple, crashable, flags or routine value that is no carrier, variant, choice or stored value.
+    /// Such a subject comes from a body made for one type (<c>x: Unknown</c> given an <c>S64</c>).
+    /// </summary>
+    private static bool IsBuildtimeTypeSubject(TypeSymbol? subjectType)
+    {
+        return subjectType is RecordTypeSymbol or TupleTypeSymbol or CrashableTypeSymbol or FlagsTypeSymbol or
+                   RoutineTypeSymbol && !subjectType.IsGenericDefinition && !IsMaybeRecord(type: subjectType) &&
+               !IsMaybeEntity(type: subjectType) && !IsCheck(type: subjectType) &&
+               StoredProtocolSubject(subjectType: subjectType) == null;
+    }
+
+    /// <summary>The entity a Mielia handle (<c>Roamed[E]</c>) stands for, else the type itself.</summary>
+    private static TypeSymbol Unroamed(TypeSymbol type)
+    {
+        return type is RecordTypeSymbol { GenericDefinition.Name: Declaration.RuntimeContract.Roamed, TypeArguments: [{ } inner] }
+            ? inner
+            : type;
     }
 
     /// <summary>The <c>Dispatched[P]</c> a <c>when</c> subject of <paramref name="subjectType"/> holds: itself, or the one

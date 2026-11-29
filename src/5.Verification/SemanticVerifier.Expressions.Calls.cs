@@ -4617,7 +4617,8 @@ public sealed partial class SemanticVerifier
                      name: generic.Name,
                      arity: call.Arguments.Count))
         {
-            if (sibling == generic)
+            // A routine of that name in a module this file can't see is another routine, not an overload.
+            if (sibling == generic || !IsFreeRoutineVisible(routine: sibling))
             {
                 continue;
             }
@@ -4673,7 +4674,7 @@ public sealed partial class SemanticVerifier
         foreach (RoutineInfo sibling in _registry.GenericOverloadsByArity(name: generic.Name,
                      arity: call.Arguments.Count))
         {
-            if (sibling == generic)
+            if (sibling == generic || !IsFreeRoutineVisible(routine: sibling))
             {
                 continue;
             }

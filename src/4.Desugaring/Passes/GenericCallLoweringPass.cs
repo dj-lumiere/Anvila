@@ -616,7 +616,11 @@ internal sealed class GenericCallLoweringPass : AstRewriter
 
         return new CallExpression(
             Callee: new MemberExpression(Object: loweredObj,
-                MemberName: gmc.MemberRoutineName,
+                // `x.is[U]()` on a value of a type parameter calls the routine it was bound to by its own name.
+                MemberName: gmc.ResolvedRoutine?.Name is Declaration.RuntimeContract.Dispatch.UnknownIs
+                    or Declaration.RuntimeContract.Dispatch.UnknownTo
+                    ? gmc.ResolvedRoutine.Name
+                    : gmc.MemberRoutineName,
                 Location: gmc.Location)
             {
                 ResolvedType = gmc.Object.ResolvedType, IsFailable = gmc.IsMemoryOperation

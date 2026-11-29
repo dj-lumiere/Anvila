@@ -4002,6 +4002,10 @@ internal static class GenericAstRewriter
                 Location: negLit.Location) { ResolvedType = negLit.ResolvedType };
         }
 
+        // Two folded builder queries compared (`T.type_id() == U.type_id()` in a routine for any two types) are a
+        // constant too.
+        cond = FoldLiteralEquality(cond: cond) ?? cond;
+
         // A condition that folded to a constant only now that the type parameters are bound (a builder query such as
         // `T.is_link_token()`) keeps only its taken branch too: the other one may be written for other types.
         if ((ctx.ActiveExpandHandle != null || ifs.Condition is not LiteralExpression &&
@@ -4024,6 +4028,35 @@ internal static class GenericAstRewriter
                 ? RewriteStatement(stmt: ifs.ElseStatement, ctx: ctx)
                 : null
         };
+    }
+
+    /// <summary>The Bool literal an equality of two integer literals is (<c>3 == 3</c>, <c>a.eq(you: b)</c>,
+    /// <c>!=</c>, <c>ne</c>), or null for anything else.</summary>
+    private static Expression? FoldLiteralEquality(Expression cond)
+    {
+        (object? left, object? right, bool equal)? compared = cond switch
+        {
+            BinaryExpression { Operator: BinaryOperator.Equal or BinaryOperator.NotEqual } binary
+                when binary.Left is LiteralExpression l && binary.Right is LiteralExpression r =>
+                (l.Value, r.Value, binary.Operator == BinaryOperator.Equal),
+            CallExpression
+            {
+                Callee: MemberExpression { MemberName: "eq" or "ne", Object: LiteralExpression l } member,
+                Arguments: [var only]
+            } when (only is NamedArgumentExpression { Value: LiteralExpression named } ? named : only) is
+                LiteralExpression r => (l.Value, r.Value, member.MemberName == "eq"),
+            _ => null
+        };
+        if (compared is not { } c || c.left is not (ulong or long or int or uint) ||
+            c.right is not (ulong or long or int or uint))
+        {
+            return null;
+        }
+
+        bool same = Convert.ToDecimal(value: c.left) == Convert.ToDecimal(value: c.right);
+        bool value = same == c.equal;
+        return new LiteralExpression(Value: value, LiteralType: value ? TokenType.True : TokenType.False,
+            Location: cond.Location) { ResolvedType = cond.ResolvedType };
     }
 
     /// <summary>

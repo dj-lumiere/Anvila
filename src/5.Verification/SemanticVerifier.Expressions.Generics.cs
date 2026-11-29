@@ -344,6 +344,23 @@ public sealed partial class SemanticVerifier
         KeepLinksInTypeArguments(typeDefinition: generic.IsFree ? objectType : null, typeArgs: typeArgs,
             written: generic.TypeArguments);
 
+        // `x.is[U]()` and `x.to[U]()` on a value of a type parameter (`routine describe(x: Unknown)`): every type
+        // obeys `Unknown`, so the value can be asked what it is. Unless the parameter's protocols write the routine,
+        // the call is the library's routine for any type, decided for each type the body is made for (a stored value
+        // asks at run time).
+        // A token on such a value (`x: %Unknown`) asks the value it is on.
+        TypeSymbol queried = (ValueTokenTarget(type: objectType) ?? EntityTokenTarget(type: objectType)) is
+            GenericParameterTypeSymbol onToken
+            ? onToken
+            : objectType;
+        if (UnknownQueryOnTypeParameter(generic: generic, objectType: queried, typeArgs: typeArgs) is { } query)
+        {
+            return AnalyzeGenericReceiverMemberRoutineCall(generic: generic,
+                objectType: queried,
+                memberRoutine: query,
+                typeArgs: typeArgs);
+        }
+
         // Check if this is a generic type constructor call (e.g., Hijacked[U8](addr))
         // The parser creates GenericMemberRoutineCallExpression for both Type[Args](args) and obj.MemberCallable[Args](args).
         // A FAILABLE construction `Type![Args](args)` parses with a BARE memberRoutineName equal to the
@@ -1686,6 +1703,67 @@ public sealed partial class SemanticVerifier
         isFloat = false;
         return llvmType.Length > 1 && llvmType[0] == 'i' &&
                int.TryParse(s: llvmType.AsSpan(start: 1), result: out width) && width > 0;
+    }
+
+    /// <summary>
+    /// The library's routine for any type that <c>x.is[U]()</c> or <c>x.to[U]()</c> on a value of a type parameter takes
+    /// (<c>T.unknown_is[U]</c>, <c>T.unknown_to[U]</c>), or null when the call is something else: a call with arguments,
+    /// or a routine of that name the parameter's own constraints give it. A Revare entity is reached in its place, not
+    /// copied out, so <c>to</c> of one is reported.
+    /// </summary>
+    private RoutineInfo? UnknownQueryOnTypeParameter(GenericMemberRoutineCallExpression generic, TypeSymbol objectType,
+        List<TypeSymbol> typeArgs)
+    {
+        string? helper = generic.MemberRoutineName switch
+        {
+            Declaration.RuntimeContract.Dispatch.Is => Declaration.RuntimeContract.Dispatch.UnknownIs,
+            ToConversionName => Declaration.RuntimeContract.Dispatch.UnknownTo,
+            _ => null
+        };
+        if (helper == null || generic.IsFree || objectType is not GenericParameterTypeSymbol parameter ||
+            typeArgs.Count != 1 || generic.Arguments.Count != 0 ||
+            FamilyHasSpecialization(receiver: objectType, name: generic.MemberRoutineName, typeArgs: typeArgs))
+        {
+            return null;
+        }
+
+        // A constraint other than `obeys` (`needs ChoiceType T`) or a protocol writing the routine gives the parameter
+        // a routine of that name of its own.
+        IEnumerable<GenericConstraintDeclaration> constraints =
+            (_currentRoutine?.GenericConstraints ?? []).Concat(second: _currentRoutine?.OwnerType?.GenericConstraints ?? []);
+        foreach (GenericConstraintDeclaration constraint in constraints.Where(predicate: c => c.ParameterName == parameter.Name))
+        {
+            if (constraint.ConstraintType != ConstraintKind.Obeys)
+            {
+                return null;
+            }
+
+            foreach (TypeExpression protocolExpr in constraint.ConstraintTypes ?? [])
+            {
+                if (ResolveType(typeExpr: protocolExpr) is ProtocolTypeSymbol protocol &&
+                    !Declaration.TypeRegistry.IsUnknownProtocol(protocol: protocol) &&
+                    _registry.LookupMemberRoutine(type: protocol, memberRoutineName: generic.MemberRoutineName) != null)
+                {
+                    return null;
+                }
+            }
+        }
+
+        if (helper == Declaration.RuntimeContract.Dispatch.UnknownTo && typeArgs is [EntityTypeSymbol entity] &&
+            _registry.Rules.ChecksAccessTokens)
+        {
+            ReportError(code: SemanticDiagnosticCode.SpecializationNotFound,
+                message: $"`to[{entity.Name}]()` gives a copy of the value, and '{entity.Name}' is an entity, which has " +
+                         $"one original. Reach it where it is: `when {DescribeReceiver(generic: generic)} is {entity.Name} as name`.",
+                location: generic.Location);
+        }
+
+        return _registry.LookupMemberRoutine(type: objectType, memberRoutineName: helper);
+    }
+
+    private static string DescribeReceiver(GenericMemberRoutineCallExpression generic)
+    {
+        return generic.Object is IdentifierExpression { Name: var name } ? name : "...";
     }
 
     /// <summary>A routine of a stored value of a protocol with type parameters of its own and no fixed bracket

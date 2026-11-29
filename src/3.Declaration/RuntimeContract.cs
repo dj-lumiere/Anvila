@@ -752,6 +752,15 @@ public static class RuntimeContract
         /// <summary>The Revare entity kept at an address, read where it is.</summary>
         public const string EntityAt = "dispatched_entity_at";
 
+        /// <summary>The routine asking whether a value is of a type (<c>u.is[T]()</c>).</summary>
+        public const string Is = "is";
+
+        /// <summary><c>x.is[U]()</c> on a value of a type parameter: for any type, and for a stored value its own.</summary>
+        public const string UnknownIs = "unknown_is";
+
+        /// <summary><c>x.to[U]()</c> on a value of a type parameter: for any type, and for a stored value its own.</summary>
+        public const string UnknownTo = "unknown_to";
+
 
         /// <summary>A copy of a kept record, or one more holder of a kept handle (an <c>is</c> arm's binding).</summary>
         public const string CopyOut = "dispatched_copy_out";
