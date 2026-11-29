@@ -954,8 +954,11 @@ public sealed partial class SemanticVerifier
                                // keeps it too. A library routine of any type (`show`) reads it, as it reads an entity.
                                !isOperator && Declaration.TypeRegistry.DispatchedProtocol(type: argType) != null &&
                                _registry.IsEntityKind(type: argType) &&
-                               (paramType is GenericParameterTypeSymbol &&
-                                !IsStdlibFile(filePath: routine.Location?.FileName ?? "") ||
+                               !(IsStdlibFile(filePath: (routine.GenericDefinition ?? routine).Location?.FileName ?? "") &&
+                                 (routine.GenericDefinition ?? routine).Parameters
+                                    .FirstOrDefault(predicate: p => p.Name == param.Name)?.Type is GenericParameterTypeSymbol
+                                     { } own && (routine.GenericDefinition ?? routine).GenericParameters?.Contains(item: own.Name) == true) &&
+                               (paramType is GenericParameterTypeSymbol ||
                                 Declaration.TypeRegistry.DispatchedProtocol(type: paramType) != null);
         if (ChecksHolderOf(type: argType) && !_isInCompilerGeneratedBody &&
             ReadsKeptEntity(value: argValue, includeVariables: true) && handsOverEntity)
