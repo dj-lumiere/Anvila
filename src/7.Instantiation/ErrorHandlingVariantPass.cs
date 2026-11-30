@@ -1793,7 +1793,11 @@ internal sealed class ErrorHandlingVariantPass(DesugaringContext ctx)
                               EmitterWalk.EmitHandsOver(emit: failRoutine,
                                   receiver: (failCall.Callee as MemberExpression)?.Object.ResolvedType,
                                   registry: registry);
+            // A payload whose type is still a parameter (`var key = me.get_raw(i)` in `List[T]`) moves out too.
+            // Whether `T` is an entity is known only once the body is made concrete, and moving out is right
+            // for both kinds: the carrier forgets the value, so the bound name is its only holder.
             bool payloadAssignable = !handedOver && valueType != null && !IsAccessToken(type: valueType) &&
+                                     valueType is not GenericParameterTypeSymbol &&
                                      !registry.IsEntityKind(type: valueType) && registry.LookupMemberRoutine(
                 type: valueType,
                 memberRoutineName: RuntimeContract.Duplication.Share,
