@@ -32,6 +32,10 @@ internal static class FailurePointCalls
             return null;
         }
 
+        // Through a reference (`v // d` with `v: %S64`) the operator is the value's own: the call is projected onto
+        // the value later (WrapperProjectionLoweringPass).
+        leftType = Referenced(type: leftType);
+        rightType = Referenced(type: rightType);
         RoutineInfo? opRoutine =
             registry.LookupMemberRoutineOverload(type: leftType,
                 memberRoutineName: opMethod,
@@ -59,6 +63,12 @@ internal static class FailurePointCalls
             location: bin.Location);
     }
 
+    /// The type a read or write reference (`%T`, `@T`) reaches, or the type itself.
+    private static TypeSymbol Referenced(TypeSymbol type) =>
+        type.BareName is RuntimeContract.Viewing or RuntimeContract.Modifying && type.TypeArguments is [{ } inner]
+            ? inner
+            : type;
+
     /// <summary><c>operand.neg()</c> for a unary minus whose member routine is failable, or null.</summary>
     public static CallExpression? ForUnary(UnaryExpression unary, TypeRegistry registry)
     {
@@ -68,6 +78,8 @@ internal static class FailurePointCalls
         {
             return null;
         }
+
+        operandType = Referenced(type: operandType);
 
         RoutineInfo? opRoutine =
             registry.LookupMemberRoutineOverload(type: operandType, memberRoutineName: opMethod, argTypes: []) ??

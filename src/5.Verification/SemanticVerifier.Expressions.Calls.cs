@@ -505,10 +505,15 @@ public sealed partial class SemanticVerifier
         List<TypeSymbol>? parameterTypes = (calleeType as RoutineTypeSymbol)?.ParameterTypes;
         for (int i = 0; i < call.Arguments.Count; i++)
         {
-            AnalyzeExpression(expression: call.Arguments[index: i],
-                expectedType: parameterTypes != null && i < parameterTypes.Count
-                    ? parameterTypes[index: i]
-                    : null);
+            TypeSymbol? parameterType = parameterTypes != null && i < parameterTypes.Count ? parameterTypes[index: i] : null;
+            TypeSymbol argumentType = AnalyzeExpression(expression: call.Arguments[index: i], expectedType: parameterType);
+            // A reference slot of a routine value (`compare: Callable[(%T, %T), Bool]`) takes an entity as a
+            // reference, as a routine's own reference parameter does.
+            if (parameterType != null &&
+                ImplicitTokenArgument(argExpr: call.Arguments[index: i], argType: argumentType, paramType: parameterType) is { } reference)
+            {
+                call.Arguments[index: i] = reference;
+            }
         }
 
         ValidateExclusiveTokenUniqueness(arguments: call.Arguments, location: call.Location);

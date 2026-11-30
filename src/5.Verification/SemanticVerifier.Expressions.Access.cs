@@ -909,6 +909,13 @@ public sealed partial class SemanticVerifier
             {
                 // A lambda has no type parameters, so a protocol written for one of its parameters is a stored value.
                 paramType = _typeResolver.ResolveStoredType(typeExpr: param.Type);
+                // A lambda only looks where its place is a reference: `(n: S64) => ...` in a `%S64` place is `%S64`.
+                if (expectedParamTypes != null && pi < expectedParamTypes.Count &&
+                    expectedParamTypes[index: pi] is { TypeArguments: [{ } referenced] } slot &&
+                    IsReferenceSlot(type: slot) && referenced.FullName == paramType.FullName)
+                {
+                    paramType = slot;
+                }
             }
             else if (expectedParamTypes != null && pi < expectedParamTypes.Count)
             {

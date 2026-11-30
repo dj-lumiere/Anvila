@@ -722,6 +722,18 @@ public sealed partial class SemanticVerifier
                 continue;
             }
 
+            // A language without references (Mielia) has no way to write a reference parameter: a routine of its own
+            // given where a reference place is expected is called through a lambda that takes the places as they are.
+            if (!_registry.Rules.ChecksAccessTokens && argType is RoutineTypeSymbol ownRoutine &&
+                paramType is RoutineTypeSymbol referencePlaces && SlotKindMismatch(given: ownRoutine, slot: referencePlaces) != null &&
+                ThroughReferencePlaces(routineValue: UnwrapNamedArgument(argument: argExpr), slot: referencePlaces) is { } adapted)
+            {
+                AnalyzeExpression(expression: adapted, expectedType: paramType);
+                ReplaceArgument(arguments: arguments, original: argExpr, replacement: adapted);
+                argExpr = adapted;
+                argType = adapted.ResolvedType ?? argType;
+            }
+
             if (!IsAssignableTo(source: argType, target: paramType) &&
                 !IsBareRoutineRefToCPtr(argExpr: argExpr,
                     argType: argType,
@@ -756,6 +768,24 @@ public sealed partial class SemanticVerifier
                         $"handed over), and this is a reference (`{ShownTypeName(type: argType, other: paramType)}`), " +
                         "which holds no original to give. Hand over the entity where its original is held, with " +
                         $"`steal`, or make '{param.Name}' a reference (`@{paramType.ShortTypeName}`).",
+                        location: argExpr.Location);
+                }
+                else if (argType is RoutineTypeSymbol givenRoutine && paramType is RoutineTypeSymbol slotRoutine &&
+                         SlotKindMismatch(given: givenRoutine, slot: slotRoutine) is { } slotIndex)
+                {
+                    TypeSymbol slotType = slotRoutine.ParameterTypes[index: slotIndex];
+                    TypeSymbol givenType = givenRoutine.ParameterTypes[index: slotIndex];
+                    bool slotIsReference = IsReferenceSlot(type: slotType);
+                    ReportError(code: SemanticDiagnosticCode.ArgumentTypeMismatch,
+                        message:
+                        $"Argument '{param.Name}' of '{routine.Name}' is called with " +
+                        (slotIsReference
+                            ? $"a reference in place {slotIndex + 1} (`{ShownTypeName(type: slotType, other: givenType)}`): it only looks at that value, " +
+                              $"and the routine you give takes the value itself (`{ShownTypeName(type: givenType, other: slotType)}`). " +
+                              $"Make that parameter `{ShownTypeName(type: slotType, other: givenType)}`."
+                            : $"the value itself in place {slotIndex + 1} (`{ShownTypeName(type: slotType, other: givenType)}`), " +
+                              $"and the routine you give takes a reference (`{ShownTypeName(type: givenType, other: slotType)}`). " +
+                              $"Make that parameter `{ShownTypeName(type: slotType, other: givenType)}`."),
                         location: argExpr.Location);
                 }
                 else if (OtherRealmOfSameType(source: argType, target: paramType) is { } crossing)
@@ -1573,6 +1603,73 @@ public sealed partial class SemanticVerifier
     }
 
     /// <summary>
+    /// <c>(p0, p1) => f(p0, p1)</c> for a routine value <paramref name="routineValue"/> whose places take values where
+    /// <paramref name="slot"/> gives references: the lambda's parameters take the slot's references, and the call reads
+    /// the values through them. Null when a place goes the other way (a reference wanted where the slot hands the value
+    /// over), which no lambda mends.
+    /// </summary>
+    private LambdaExpression? ThroughReferencePlaces(Expression routineValue, RoutineTypeSymbol slot)
+    {
+        if (routineValue.ResolvedType is not RoutineTypeSymbol given || given.ParameterTypes.Count != slot.ParameterTypes.Count)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < given.ParameterTypes.Count; i++)
+        {
+            if (IsReferenceSlot(type: given.ParameterTypes[index: i]) && !IsReferenceSlot(type: slot.ParameterTypes[index: i]))
+            {
+                return null;
+            }
+        }
+
+        SourceLocation location = routineValue.Location;
+        var parameters = new List<Parameter>();
+        var arguments = new List<Expression>();
+        for (int i = 0; i < slot.ParameterTypes.Count; i++)
+        {
+            string name = $"__anv_place_{i}";
+            parameters.Add(item: new Parameter(Name: name, Type: null, DefaultValue: null, Location: location));
+            arguments.Add(item: new IdentifierExpression(Name: name, Location: location));
+        }
+
+        List<string>? captures = routineValue is IdentifierExpression local &&
+                                 _registry.GetLocalScopeVariables().ContainsKey(key: local.Name)
+            ? [local.Name]
+            : null;
+        return new LambdaExpression(Parameters: parameters,
+            Body: new CallExpression(Callee: routineValue, Arguments: arguments, Location: location),
+            Captures: captures,
+            Location: location);
+    }
+
+    /// <summary>
+    /// The first place where <paramref name="given"/> takes the value itself and <paramref name="slot"/> a reference,
+    /// or the other way round, or null.
+    /// </summary>
+    private static int? SlotKindMismatch(RoutineTypeSymbol given, RoutineTypeSymbol slot)
+    {
+        if (given.ParameterTypes.Count != slot.ParameterTypes.Count)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < given.ParameterTypes.Count; i++)
+        {
+            if (IsReferenceSlot(type: given.ParameterTypes[index: i]) != IsReferenceSlot(type: slot.ParameterTypes[index: i]))
+            {
+                return i;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether a parameter place takes a reference (`%T`, `@T`).</summary>
+    private static bool IsReferenceSlot(TypeSymbol type) =>
+        type.BareName is Declaration.RuntimeContract.Viewing or Declaration.RuntimeContract.Modifying;
+
+    /// <summary>
     /// Returns true when two routine types are mutually assignable: parameter types must be compatible
     /// (either direction for robustness) and the source return type must be assignable to the target
     /// return type (covariance). Extracted from <see cref="IsAssignableTo"/>.
@@ -1586,6 +1683,13 @@ public sealed partial class SemanticVerifier
 
         for (int i = 0; i < src.ParameterTypes.Count; i++)
         {
+            // A slot that takes the value itself and a slot that takes a reference (`%T`, `@T`) are different slots,
+            // for an entity (taking it over is not looking at it) and for a record alike (a value is not its place).
+            if (IsReferenceSlot(type: src.ParameterTypes[index: i]) != IsReferenceSlot(type: tgt.ParameterTypes[index: i]))
+            {
+                return false;
+            }
+
             if (!IsAssignableTo(source: src.ParameterTypes[index: i],
                     target: tgt.ParameterTypes[index: i]) && !IsAssignableTo(
                     source: tgt.ParameterTypes[index: i],
