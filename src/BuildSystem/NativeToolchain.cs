@@ -1263,8 +1263,7 @@ internal static class NativeToolchain
             return optFile;
         }
 
-        string ir = File.ReadAllText(path: optFile);
-        if (!Lapila.TraceTable.Wanted(ir: ir))
+        if (!Lapila.TraceTable.WantedFile(path: optFile))
         {
             return optFile;
         }
@@ -1272,14 +1271,15 @@ internal static class NativeToolchain
         TargetConfig target = TargetConfig.ForCurrentHost();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         bool timing = Environment.GetEnvironmentVariable(variable: "RV_TRACE_TIMING") == "1";
-        Lapila.TraceTable.Annotation annotation = Lapila.TraceTable.Annotate(ir: ir);
+        string annotated = Path.ChangeExtension(path: optFile, extension: ".trace.ll");
+        string asm = Path.ChangeExtension(path: optFile, extension: ".s");
+        // The optimized IR of a large debug build is hundreds of megabytes: it is read a line at a time and the
+        // annotated IR is written as it is made.
+        Lapila.TraceTable.Annotation annotation = Lapila.TraceTable.AnnotateFile(irPath: optFile, outPath: annotated);
         if (timing)
         {
             Console.Error.WriteLine(value: $"[trace] annotate {clock.ElapsedMilliseconds} ms");
         }
-        string annotated = Path.ChangeExtension(path: optFile, extension: ".trace.ll");
-        string asm = Path.ChangeExtension(path: optFile, extension: ".s");
-        File.WriteAllText(path: annotated, contents: annotation.Ir);
         string args =
             $"-S -fno-verbose-asm {clangOptLevel} -Xclang -disable-llvm-passes -Wno-override-module{TargetCodegenFlags()} -o \"{asm}\" \"{annotated}\"";
         clock.Restart();

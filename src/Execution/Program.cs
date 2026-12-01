@@ -2385,7 +2385,7 @@ internal partial class Program
         // reads bitcode. Text stays where a reader needs it: `[debug] dump-ir` keeps `.ingrid.ll` and `.opt.ll` to read,
         // ThreadSanitizer marks routines in the text, and the crash trace table annotates the optimized text.
         bool textIntermediates = DiagnosticFlags.DumpIr || DiagnosticFlags.Sanitize != null;
-        bool traceTable = !textIntermediates && Lapila.TraceTable.Wanted(ir: File.ReadAllText(path: llFile));
+        bool traceTable = !textIntermediates && Lapila.TraceTable.WantedFile(path: llFile);
         bool bitcodeOptimized = !textIntermediates && !traceTable;
         if (!NativeToolchain.TryLinkIngridLapila(exeDir: exeDir,
                 llFile: llFile,
