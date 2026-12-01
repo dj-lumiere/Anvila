@@ -2961,7 +2961,44 @@ internal static class GenericAstRewriter
 
         Statement rewritten = RewriteStatement(stmt: stmt, ctx: ctx);
         BindForwardedRecoveryCall(body: rewritten, forwarder: enclosingRoutine);
+        BindForwardedGenericCall(body: rewritten, forwarder: enclosingRoutine, registry: registry);
         return rewritten;
+    }
+
+    /// <summary>
+    /// A wrapper forwarder with type parameters of its own (<c>Viewing[List[S64]].select[S64]</c>) calls the inner
+    /// routine made concrete with the same type arguments. Found again by name, the call would reach the inner
+    /// routine with its type parameters still open.
+    /// </summary>
+    private static void BindForwardedGenericCall(Statement body, RoutineInfo? forwarder, TypeRegistry? registry)
+    {
+        if (registry == null ||
+            forwarder is not
+            {
+                WrapperForwarderInnerMemberRoutine:
+                {
+                    IsGenericDefinition: true, GenericParameters: { Count: > 0 } innerParameters
+                } inner,
+                TypeArguments: { } typeArguments,
+                OwnerType.IsGenericDefinition: false
+            } ||
+            typeArguments.Count != innerParameters.Count ||
+            registry.GetOrCreateRoutineResolution(genericDef: inner, typeArguments: typeArguments) is not { } concrete)
+        {
+            return;
+        }
+
+        AstWalker.WalkExpressions(root: body,
+            visit: e =>
+            {
+                if (e is CallExpression { Callee: MemberExpression { MemberName: var called } } innerCall &&
+                    called == inner.Name &&
+                    innerCall.ResolvedRoutine is null or { IsGenericDefinition: true })
+                {
+                    innerCall.ResolvedRoutine = concrete;
+                    innerCall.ResolvedType = concrete.ReturnType;
+                }
+            });
     }
 
     /// <summary>

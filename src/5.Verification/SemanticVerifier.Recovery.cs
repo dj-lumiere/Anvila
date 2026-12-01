@@ -596,6 +596,104 @@ public sealed partial class SemanticVerifier
     /// tree by a reference to that temp. All identifier names encountered are recorded in
     /// <see cref="ReferencedNames"/> so the caller can capture the outer locals the body reads as parameters.
     /// </summary>
+    /// <summary>A lambda that reads <c>me</c> inside a recovered expression reads the base routine's receiver
+    /// parameter instead, as the rest of the expression does.</summary>
+    private sealed class LambdaMeRenamer : AstRewriter
+    {
+        private TypeSymbol? _meType;
+
+        public static LambdaExpression Rename(LambdaExpression lambda, out TypeSymbol? meType)
+        {
+            var renamer = new LambdaMeRenamer();
+            LambdaExpression renamed = renamer.RenameLambda(lambda: lambda);
+            meType = renamer._meType;
+            return renamed;
+        }
+
+        private LambdaExpression RenameLambda(LambdaExpression lambda)
+        {
+            if (lambda.Parameters.Any(predicate: p => p.Name == "me"))
+            {
+                return lambda;
+            }
+
+            Expression body = VisitExpression(expr: lambda.Body);
+            bool namesMe = lambda.Captures?.Contains(item: "me") == true ||
+                           lambda.BoundTo?.Any(predicate: b => b.Name == "me") == true;
+            if (ReferenceEquals(objA: body, objB: lambda.Body) && !namesMe)
+            {
+                return lambda;
+            }
+
+            LambdaExpression renamed = lambda with
+            {
+                Body = body,
+                Captures = lambda.Captures?.Select(selector: c => c == "me" ? RecoveryMeAlias : c)
+                                 .ToList()
+            };
+            renamed.BoundTo = lambda.BoundTo?.Select(selector: b => b.Name == "me" ? b with { Name = RecoveryMeAlias } : b)
+                                    .ToList();
+            return renamed;
+        }
+
+        public override Expression VisitExpression(Expression expr)
+        {
+            switch (expr)
+            {
+                case IdentifierExpression { Name: "me" } me:
+                    _meType ??= me.ResolvedType;
+                    return me with { Name = RecoveryMeAlias };
+                case LambdaExpression inner:
+                    return RenameLambda(lambda: inner);
+                default:
+                    return base.VisitExpression(expr: expr);
+            }
+        }
+    }
+
+    /// <summary>The names a lambda reads from around it: its <c>given</c> list and every name its body reads that is
+    /// not one of its own parameters, nested lambdas included.</summary>
+    private sealed class LambdaReads : AstRewriter
+    {
+        private readonly HashSet<string> _into;
+        private readonly HashSet<string> _own;
+
+        private LambdaReads(HashSet<string> into, HashSet<string> own)
+        {
+            _into = into;
+            _own = own;
+        }
+
+        public static void Collect(LambdaExpression lambda, HashSet<string> into)
+        {
+            var own = new HashSet<string>(collection: lambda.Parameters.Select(selector: p => p.Name),
+                comparer: StringComparer.Ordinal);
+            foreach (string name in lambda.Captures ?? [])
+            {
+                into.Add(item: name);
+            }
+
+            new LambdaReads(into: into, own: own).VisitExpression(expr: lambda.Body);
+        }
+
+        public override Expression VisitExpression(Expression expr)
+        {
+            switch (expr)
+            {
+                case IdentifierExpression id when !_own.Contains(item: id.Name):
+                    _into.Add(item: id.Name);
+                    return expr;
+                case LambdaExpression inner:
+                    var nested = new HashSet<string>(comparer: StringComparer.Ordinal);
+                    Collect(lambda: inner, into: nested);
+                    _into.UnionWith(other: nested.Where(predicate: n => !_own.Contains(item: n)));
+                    return expr;
+                default:
+                    return base.VisitExpression(expr: expr);
+            }
+        }
+    }
+
     private sealed class RecoveryFailableHoister(int seed, TypeRegistry registry, HashSet<int>? readsToHoist) : AstRewriter
     {
         private int _seq = seed;
@@ -667,6 +765,16 @@ public sealed partial class SemanticVerifier
                 MeType = me.ResolvedType;
                 ReferencedNames.Add(item: RecoveryMeAlias);
                 return me with { Name = RecoveryMeAlias };
+            }
+
+            // The rewriter treats a lambda as a leaf, so the locals it reads (`given d`) are named here: the base
+            // routine takes them as parameters like every other local the expression reads.
+            if (expr is LambdaExpression lambda)
+            {
+                LambdaExpression renamed = LambdaMeRenamer.Rename(lambda: lambda, meType: out TypeSymbol? lambdaMe);
+                MeType ??= lambdaMe;
+                LambdaReads.Collect(lambda: renamed, into: ReferencedNames);
+                return renamed;
             }
 
             if (expr is IdentifierExpression id)
