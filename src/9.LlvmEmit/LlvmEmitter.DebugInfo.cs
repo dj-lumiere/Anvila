@@ -102,22 +102,22 @@ public partial class LlvmEmitter
     /// DILocation for the current source line/col, tracked from the trace calls). Appends the module's
     /// <c>!llvm.dbg.cu</c> / <c>!llvm.module.flags</c> and the metadata block. No-op unless debug mode.
     /// </summary>
-    private string ApplyDebugInfo(string ir)
+    private List<string> ApplyDebugInfo(List<string> lines)
     {
         if (!ShouldEmitDebugInfo || _debugSubprograms.Count == 0)
         {
-            return ir;
+            return lines;
         }
 
-        var registry = new DebugMetaRegistry(startId: MaxMetadataId(ir: ir) + 1,
+        var registry = new DebugMetaRegistry(startId: MaxMetadataId(lines: lines) + 1,
             subprograms: _debugSubprograms);
 
-        var outSb = new StringBuilder(capacity: ir.Length + 8192);
+        var outSb = new IrLineWriter(capacity: lines.Count + 1024);
         int curSub = -1, curLine = 0, curCol = 1;
         bool inTraced = false;
         (int Line, int Col)? tracePlace = null;
 
-        foreach (string line in ir.Split(separator: '\n'))
+        foreach (string line in lines)
         {
             string current = line;
             if (_traceFromStack)
@@ -181,7 +181,7 @@ public partial class LlvmEmitter
             cuId: registry.CuId,
             cuFileId: registry.CuFileId,
             flagsId: flagsId);
-        return outSb.ToString();
+        return outSb.Finish();
     }
 
     /// <summary>
@@ -189,7 +189,7 @@ public partial class LlvmEmitter
     /// <c>!llvm.dbg.cu</c> / <c>!llvm.module.flags</c> named metadata, the DICompileUnit and Debug
     /// Info Version flag, and the accumulated per-descriptor <paramref name="meta"/> block.
     /// </summary>
-    private void AppendDebugMetadataTrailer(StringBuilder outSb, StringBuilder meta,
+    private void AppendDebugMetadataTrailer(IrLineWriter outSb, StringBuilder meta,
         int cuId, int cuFileId, int flagsId)
     {
         outSb.Append(value: $"\n!llvm.dbg.cu = !{{!{cuId}}}\n");
@@ -229,15 +229,23 @@ public partial class LlvmEmitter
     private static partial Regex MetadataIdPattern();
 
     /// <summary>Largest existing <c>!N</c> metadata id in the IR (defs or refs); -1 if none.</summary>
-    private static int MaxMetadataId(string ir)
+    private static int MaxMetadataId(List<string> lines)
     {
         int max = -1;
-        foreach (Match m in MetadataIdPattern()
-                    .Matches(input: ir))
+        foreach (string line in lines)
         {
-            if (int.TryParse(s: m.Groups[groupnum: 1].Value, result: out int v) && v > max)
+            if (!line.Contains(value: '!'))
             {
-                max = v;
+                continue;
+            }
+
+            foreach (Match m in MetadataIdPattern()
+                        .Matches(input: line))
+            {
+                if (int.TryParse(s: m.Groups[groupnum: 1].Value, result: out int v) && v > max)
+                {
+                    max = v;
+                }
             }
         }
 
@@ -416,7 +424,7 @@ public partial class LlvmEmitter
     /// and appending the (possibly annotated) line to <paramref name="outSb"/>.
     /// </summary>
     private static void ProcessDebugInfoLine(string line, DebugMetaRegistry registry,
-        StringBuilder outSb, ref int curSub, ref int curLine,
+        IrLineWriter outSb, ref int curSub, ref int curLine,
         ref int curCol)
     {
         // Layer-2 fine-grained location markers: update the cursor and strip them from output.
@@ -474,7 +482,7 @@ public partial class LlvmEmitter
 
     /// <summary>Handles a <c>define</c> header line: looks up the DISubprogram and attaches <c>!dbg</c>.</summary>
     private static void ProcessDefineLine(string line, DebugMetaRegistry registry,
-        StringBuilder outSb, ref int curSub, ref int curLine,
+        IrLineWriter outSb, ref int curSub, ref int curLine,
         ref int curCol)
     {
         string? sym = ExtractDefineSymbol(line: line);

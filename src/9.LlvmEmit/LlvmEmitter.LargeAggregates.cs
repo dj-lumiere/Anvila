@@ -34,10 +34,9 @@ public partial class LlvmEmitter
 
     private static readonly Regex ValueToken = new(pattern: @"%[\w.$]+", options: RegexOptions.Compiled);
 
-    private static string ApplyLargeAggregateCopies(string ir)
+    private static List<string> ApplyLargeAggregateCopies(List<string> lines)
     {
         var definitions = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
-        string[] lines = ir.Split(separator: '\n');
         foreach (string line in lines)
         {
             if (line.Length > 0 && line[0] == '%' && TypeDefinitionLine.Match(input: line) is { Success: true } def)
@@ -87,10 +86,10 @@ public partial class LlvmEmitter
             return false;
         }
 
-        var result = new StringBuilder(capacity: ir.Length);
+        var result = new IrLineWriter(capacity: lines.Count);
         bool usedMemmove = false;
         int functionStart = -1;
-        for (int i = 0; i < lines.Length; i++)
+        for (int i = 0; i < lines.Count; i++)
         {
             string line = lines[i];
             if (line.StartsWith(value: "define ", comparisonType: StringComparison.Ordinal))
@@ -98,7 +97,7 @@ public partial class LlvmEmitter
                 functionStart = i;
             }
 
-            if (functionStart >= 0 && i + 1 < lines.Length && line.Contains(value: " = load ") &&
+            if (functionStart >= 0 && i + 1 < lines.Count && line.Contains(value: " = load ") &&
                 LoadLine.Match(input: line) is { Success: true } load &&
                 StoreLine.Match(input: lines[i + 1]) is { Success: true } store &&
                 store.Groups["value"].Value == load.Groups["value"].Value &&
@@ -128,18 +127,18 @@ public partial class LlvmEmitter
             }
 
             result.Append(value: line);
-            if (i + 1 < lines.Length)
+            if (i + 1 < lines.Count)
             {
                 result.Append(value: '\n');
             }
         }
 
-        if (usedMemmove && !ir.Contains(value: "declare void @llvm.memmove.p0.p0.i64"))
+        if (usedMemmove && !IrLineWriter.AnyContains(lines: lines, value: "declare void @llvm.memmove.p0.p0.i64"))
         {
             result.Append(value: "\ndeclare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1 immarg)\n");
         }
 
-        return result.ToString();
+        return result.Finish();
     }
 
     private static readonly Regex DebugMeta = new(pattern: @",\s*!dbg\s*!\d+", options: RegexOptions.Compiled);
@@ -165,9 +164,8 @@ public partial class LlvmEmitter
     /// which is slow and for a big enough array overflows its stack. The chain becomes one <c>memset</c> of the place and a
     /// store of each field that is not zero.
     /// </summary>
-    private static string ApplyLargeAggregateBuilds(string ir)
+    private static List<string> ApplyLargeAggregateBuilds(List<string> lines)
     {
-        string[] lines = ir.Split(separator: '\n');
         var definitions = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
         foreach (string line in lines)
         {
@@ -190,7 +188,7 @@ public partial class LlvmEmitter
         var inserted = new Dictionary<int, string>();
         bool usedMemset = false;
         int counter = 0;
-        for (int i = 0; i < lines.Length; i++)
+        for (int i = 0; i < lines.Count; i++)
         {
             if (!lines[i].Contains(value: "store ") || StoreWholeLine.Match(input: lines[i]) is not { Success: true } store)
             {
@@ -301,11 +299,11 @@ public partial class LlvmEmitter
 
         if (!usedMemset)
         {
-            return ir;
+            return lines;
         }
 
-        var result = new StringBuilder(capacity: ir.Length);
-        for (int i = 0; i < lines.Length; i++)
+        var result = new IrLineWriter(capacity: lines.Count);
+        for (int i = 0; i < lines.Count; i++)
         {
             if (inserted.TryGetValue(key: i, value: out string? replacement))
             {
@@ -314,19 +312,19 @@ public partial class LlvmEmitter
             else if (!removed.Contains(item: i))
             {
                 result.Append(value: lines[i]);
-                if (i + 1 < lines.Length)
+                if (i + 1 < lines.Count)
                 {
                     result.Append(value: '\n');
                 }
             }
         }
 
-        if (!ir.Contains(value: "declare void @llvm.memset.p0.i64"))
+        if (!IrLineWriter.AnyContains(lines: lines, value: "declare void @llvm.memset.p0.i64"))
         {
             result.Append(value: "\ndeclare void @llvm.memset.p0.i64(ptr, i8, i64, i1 immarg)\n");
         }
 
-        return result.ToString();
+        return result.Finish();
     }
 
 
@@ -338,9 +336,8 @@ public partial class LlvmEmitter
     /// A field read out of a large record that was loaded whole (<c>load T</c> then <c>extractvalue T, k</c>) reads the field
     /// where it lies: the instruction selector would split the whole load into one piece per array element.
     /// </summary>
-    private static string ApplyLargeAggregateFieldReads(string ir)
+    private static List<string> ApplyLargeAggregateFieldReads(List<string> lines)
     {
-        string[] lines = ir.Split(separator: '\n');
         var definitions = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
         foreach (string line in lines)
         {
@@ -351,10 +348,10 @@ public partial class LlvmEmitter
         }
 
         var changed = false;
-        var result = new StringBuilder(capacity: ir.Length);
+        var result = new IrLineWriter(capacity: lines.Count);
         int functionStart = -1;
         int gep = 0;
-        for (int i = 0; i < lines.Length; i++)
+        for (int i = 0; i < lines.Count; i++)
         {
             string line = lines[i];
             if (line.StartsWith(value: "define ", comparisonType: StringComparison.Ordinal))
@@ -362,7 +359,7 @@ public partial class LlvmEmitter
                 functionStart = i;
             }
 
-            if (functionStart >= 0 && i + 1 < lines.Length && line.Contains(value: " = load ") &&
+            if (functionStart >= 0 && i + 1 < lines.Count && line.Contains(value: " = load ") &&
                 lines[i + 1].Contains(value: " = extractvalue ") &&
                 LoadLine.Match(input: line) is { Success: true } load &&
                 ExtractValueLine.Match(input: lines[i + 1]) is { Success: true } extract &&
@@ -390,13 +387,13 @@ public partial class LlvmEmitter
             }
 
             result.Append(value: line);
-            if (i + 1 < lines.Length)
+            if (i + 1 < lines.Count)
             {
                 result.Append(value: '\n');
             }
         }
 
-        return changed ? result.ToString() : ir;
+        return changed ? result.Finish() : lines;
     }
 
     /// <summary>The type of field <paramref name="index"/> of a struct body <c>{ A, B, C }</c>, or null.</summary>
@@ -439,10 +436,10 @@ public partial class LlvmEmitter
 
     /// <summary>Whether <paramref name="token"/> is named exactly twice in the function that starts at line
     /// <paramref name="from"/>: where it is loaded and where it is stored.</summary>
-    private static bool UsedOnce(string[] lines, int from, string token)
+    private static bool UsedOnce(List<string> lines, int from, string token)
     {
         int uses = 0;
-        for (int i = from; i < lines.Length; i++)
+        for (int i = from; i < lines.Count; i++)
         {
             string line = lines[i];
             if (i > from && line.StartsWith(value: "}", comparisonType: StringComparison.Ordinal))

@@ -478,10 +478,9 @@ public partial class LlvmEmitter
     /// <summary>
     /// Performs the apply TBAA step for this builder phase.
     /// </summary>
-    private static string ApplyTbaa(string ir)
+    private static List<string> ApplyTbaa(List<string> lines)
     {
-        string[] lines = ir.Split(separator: '\n');
-        var sb = new System.Text.StringBuilder(capacity: ir.Length + 2048);
+        var sb = new IrLineWriter(capacity: lines.Count + 64);
         foreach (string line in lines)
         {
             sb.Append(value: TagLine(line: line))
@@ -489,7 +488,7 @@ public partial class LlvmEmitter
         }
 
         sb.Append(value: TbaaMetadataSection);
-        return sb.ToString();
+        return sb.Finish();
     }
 
     /// <summary>
