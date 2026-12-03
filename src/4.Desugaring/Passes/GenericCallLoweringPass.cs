@@ -561,6 +561,7 @@ internal sealed class GenericCallLoweringPass : AstRewriter
             Location: gmc.Location)
         {
             LoweringKind = gmc.LoweringKind,
+            Realm = gmc is { IsFree: true, Object: IdentifierExpression { Realm: { } realm } } ? realm : null,
             ConstructedType = gmc.ConstructedType,
             ResolvedType = gmc.ResolvedType,
             IsInFlight = gmc.IsInFlight

@@ -708,6 +708,10 @@ public record CreatorExpression(
     /// </summary>
     public RoutineInfo? ResolvedCreatorRoutine { get; set; }
 
+    /// <summary>The realm the program wrote before the type's name (<c>"RV"</c> in <c>RV::Foo[S64](a: 1)</c>), null
+    /// when it wrote none.</summary>
+    public string? Realm { get; init; }
+
     /// <summary>
     /// For an entity, the call that gives the address its bytes go to: a slot of its type's store (LinkLoweringPass).
     /// Null before that pass and for any other type.

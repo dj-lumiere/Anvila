@@ -158,6 +158,14 @@ public sealed partial class SemanticVerifier
                 return;
             }
 
+            // `Unbroken[S64](initial: 0)` reaches here as a creator, which names its type without a call to resolve.
+            if (expression is CreatorExpression { Realm: null } creator &&
+                (creator.ConstructedType ?? creator.ResolvedType) is { } constructed && IsUnsharedRevareType(type: constructed))
+            {
+                ReportUnshared(name: constructed.BareName, location: creator.Location);
+                return;
+            }
+
             RoutineInfo? routine = expression switch
             {
                 CallExpression call => call.ResolvedRoutine,
@@ -166,6 +174,13 @@ public sealed partial class SemanticVerifier
                 _ => null
             };
             if (routine == null)
+            {
+                return;
+            }
+
+            // A call written with a realm (`RV::List[Int]()`) names Revare's declaration on purpose, like `RV::List`
+            // written as a type.
+            if (NamesRealm(expression: expression))
             {
                 return;
             }
@@ -191,6 +206,32 @@ public sealed partial class SemanticVerifier
                 !MieliaLibraryShapes().Contains(item: shape))
             {
                 ReportUnshared(name: shape, location: expression.Location);
+            }
+        }
+    }
+
+    /// <summary>Whether the call <paramref name="expression"/> names what it calls with a realm (<c>RV::List[Int]()</c>).</summary>
+    private static bool NamesRealm(Expression expression)
+    {
+        Expression? named = expression switch
+        {
+            CallExpression call => call.Callee,
+            GenericMemberRoutineCallExpression call => call.Object,
+            _ => null
+        };
+        while (true)
+        {
+            switch (named)
+            {
+                case IdentifierExpression identifier:
+                    return identifier.Realm != null;
+                case GenericMemberExpression generic:
+                    named = generic.Object;
+                    break;
+                case TypeExpression type:
+                    return type.Realm != null;
+                default:
+                    return false;
             }
         }
     }

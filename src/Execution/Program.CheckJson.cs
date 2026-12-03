@@ -20,6 +20,16 @@ internal partial class Program
     /// </summary>
     private static int CheckJson(string entryFile, string? projectRoot, IReadOnlyList<string>? libraryRoots)
     {
+        List<Dictionary<string, object?>> diagnostics = CheckDiagnostics(entryFile: entryFile, projectRoot: projectRoot,
+            libraryRoots: libraryRoots);
+        Console.WriteLine(value: Encoding.UTF8.GetString(bytes: JsonTreeWriter.ToUtf8(tree: diagnostics, indented: true)));
+        return diagnostics.Any(predicate: d => (string?)d[key: "severity"] == "error") ? 1 : 0;
+    }
+
+    /// <summary>The diagnostics <c>check --json</c> writes for <paramref name="entryFile"/>, one entry each.</summary>
+    internal static List<Dictionary<string, object?>> CheckDiagnostics(string entryFile, string? projectRoot,
+        IReadOnlyList<string>? libraryRoots)
+    {
         var diagnostics = new List<Dictionary<string, object?>>();
         Language language = SourceLanguage(path: entryFile);
         string stdlibRoot = StdlibLoader.GetDefaultStdlibPath();
@@ -46,8 +56,7 @@ internal partial class Program
             diagnostics.AddRange(collection: result.Notices.Select(selector: n => Entry(diagnostic: n)));
         }
 
-        Console.WriteLine(value: Encoding.UTF8.GetString(bytes: JsonTreeWriter.ToUtf8(tree: diagnostics, indented: true)));
-        return diagnostics.Any(predicate: d => (string?)d[key: "severity"] == "error") ? 1 : 0;
+        return diagnostics;
     }
 
     /// <summary>A file as the entry names it: relative to the working folder when it is inside it.</summary>
