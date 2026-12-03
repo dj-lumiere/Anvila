@@ -2541,7 +2541,8 @@ public sealed partial class SemanticVerifier
     /// <summary>
     /// Finalizes any failable-variant bodies enqueued during this file's on-demand analysis: drains the
     /// gen queue into <c>_variantBodies</c>, SA-annotates ONLY the newly-added keys (never re-analyzing
-    /// prior/restored keys), then lowers the whole variant-body dict (idempotent on already-lowered keys).
+    /// prior/restored keys), desugars the whole variant-body dict (the recovery-variant pass reads it all) and
+    /// lowers only the newly-added keys.
     /// Without this the enqueued variant body is orphaned — SA resolved the call and codegen emits the call
     /// site, but no body means declare-not-define and a link failure.
     /// </summary>
@@ -2574,9 +2575,8 @@ public sealed partial class SemanticVerifier
 
         LowerLanguageEntitiesInVariantBodies(bodies: _variantBodies);
 
-        // Lower the newly-added variant bodies. Both RunGlobal variants iterate ctx.VariantBodies
-        // (the SAME _variantBodies object) and are idempotent no-ops on already-lowered bodies, so
-        // sweeping the whole dict re-touches the prior keys harmlessly while lowering the new ones.
+        // Desugar the newly-added variant bodies. The desugaring passes are no-ops on the prior ones, and the
+        // recovery-variant pass in it reads the whole dict to see which variants exist.
         var dctx2 = new DesugaringContext(registry: _registry,
             routineBodies: _routineBodies,
             target: _target,
@@ -2589,8 +2589,18 @@ public sealed partial class SemanticVerifier
         new DesugaringPipeline(ctx: dctx2).RunGlobal();
         _variantBodies = dctx2.VariantBodies;
 
+        // The bodies this file added. The prior ones were lowered when they were added, and lowering one again
+        // changes nothing, so the lowering passes walk only these: walking every body for every file the collector
+        // reaches made the cost grow with the number of files times the number of bodies.
+        Dictionary<string, Statement> fresh = _variantBodies
+                                              .Where(predicate: kv => !priorVariantKeys.Contains(item: kv.Key) &&
+                                                                      !_memo.RestoredVariantKeys.Contains(
+                                                                          item: kv.Key))
+                                              .ToDictionary(keySelector: kv => kv.Key,
+                                                   elementSelector: kv => kv.Value,
+                                                   comparer: StringComparer.Ordinal);
         var pctx2 = new PostprocessingContext(registry: _registry,
-            variantBodies: _variantBodies,
+            variantBodies: fresh,
             synthesizedBodies: _synthesizedBodies.ToDictionary(
                 keySelector: kvp => kvp.Key,
                 elementSelector: kvp => kvp.Value.Body),
@@ -2601,18 +2611,16 @@ public sealed partial class SemanticVerifier
             SynthesizeAllDerives = SeedAllStdlibRoutines
         };
         new PostprocessingPipeline(ctx: pctx2).RunGlobal();
+        fresh = pctx2.VariantBodies;
+        foreach ((string key, Statement body) in fresh)
+        {
+            _variantBodies[key: key] = body;
+        }
 
         // The teardown the other variant bodies got before instantiation (RunPhase8Postprocessing), which ran
         // before this file was reached. Only the newly-added keys get it: teardown is not idempotent. Without it
         // the variant and every instance built from it destroy none of their locals, and the warm file cache
         // hands that body to the next build as an already-lowered one.
-        Dictionary<string, Statement> fresh = _variantBodies
-                                              .Where(predicate: kv => !priorVariantKeys.Contains(item: kv.Key) &&
-                                                                      !_memo.RestoredVariantKeys.Contains(
-                                                                          item: kv.Key))
-                                              .ToDictionary(keySelector: kv => kv.Key,
-                                                   elementSelector: kv => kv.Value,
-                                                   comparer: StringComparer.Ordinal);
         if (fresh.Count == 0)
         {
             return;
