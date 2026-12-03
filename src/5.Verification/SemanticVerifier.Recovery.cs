@@ -48,7 +48,7 @@ public sealed partial class SemanticVerifier
 
         if (_recoveryDepth == 0 ||
             objectType is not RecordTypeSymbol { GenericDefinition.Name: "Optional", TypeArguments: [{ } payload] } ||
-            _registry.GetOwnMemberRoutinesResolved(type: objectType).Any(predicate: r => r.Name == name))
+            _registry.GetOwnMemberRoutinesResolvedNamed(type: objectType, name: name).Count > 0)
         {
             return null;
         }
@@ -77,7 +77,7 @@ public sealed partial class SemanticVerifier
         if (!_registry.Rules.ChecksAccessTokens || !Declaration.ImplicitToken.IsLink(type: objectType) ||
             name is Declaration.RuntimeContract.Carrier.PresentField or Declaration.RuntimeContract.Carrier.ValueField &&
             (_isInCompilerGeneratedBody || IsStdlibFile(filePath: location.FileName)) ||
-            _registry.GetOwnMemberRoutinesResolved(type: objectType).Any(predicate: r => r.Name == name))
+            _registry.GetOwnMemberRoutinesResolvedNamed(type: objectType, name: name).Count > 0)
         {
             return null;
         }

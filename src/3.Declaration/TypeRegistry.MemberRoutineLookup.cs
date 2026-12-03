@@ -4333,6 +4333,71 @@ public sealed partial class TypeRegistry
         return DefinitionMemberRoutinesFor(type: type);
     }
 
+    /// <summary>The routines named <paramref name="name"/> among <see cref="GetOwnMemberRoutinesResolved"/>, in the same
+    /// order. Only the definition's routines of that name are written for a generic resolution, so asking a type for its
+    /// <c>destruct</c> does not write every other routine of its definition for it.</summary>
+    public List<RoutineInfo> GetOwnMemberRoutinesResolvedNamed(TypeSymbol type, string name)
+    {
+        bool hasOwn = _routinesByOwner.TryGetValue(key: RealmRegistryKey(type: type),
+            value: out Dictionary<string, List<RoutineInfo>>? ownByName);
+        List<RoutineInfo> own = hasOwn && ownByName!.TryGetValue(key: name, value: out List<RoutineInfo>? ownList)
+            ? VisibleOverloads(overloads: ownList).ToList()
+            : [];
+        if (own.Count > 0 || !type.IsGenericResolution || type.TypeArguments is null ||
+            type.TypeArguments.Any(predicate: a =>
+                a is GenericParameterTypeSymbol or ErrorTypeSymbol || a.IsNone))
+        {
+            return own;
+        }
+
+        return DefinitionMemberRoutinesNamed(type: type, name: name);
+    }
+
+    /// <summary>The routines named <paramref name="name"/> of a concrete generic resolution's definition, written for
+    /// that resolution, cached per resolution and name. Taken from <see cref="DefinitionMemberRoutinesFor"/> when the
+    /// whole set is already written.</summary>
+    private List<RoutineInfo> DefinitionMemberRoutinesNamed(TypeSymbol type, string name)
+    {
+        string typeKey = MemberRoutinesCacheKey(type: type);
+        if (_memberRoutinesForTypeCache.TryGetValue(key: typeKey, value: out List<RoutineInfo>? all))
+        {
+            return all.Where(predicate: m => m.Name == name)
+                      .ToList();
+        }
+
+        (string, string) key = (typeKey, name);
+        if (_namedMemberRoutinesForTypeCache.TryGetValue(key: key, value: out List<RoutineInfo>? cached))
+        {
+            return cached;
+        }
+
+        var result = new List<RoutineInfo>();
+        TypeSymbol? genericDef = type switch
+        {
+            RecordTypeSymbol r => r.GenericDefinition,
+            EntityTypeSymbol e => e.GenericDefinition,
+            ProtocolTypeSymbol p => p.GenericDefinition,
+            _ => null
+        };
+        if (genericDef != null && !ReferenceEquals(objA: genericDef, objB: type) &&
+            _routinesByOwner.TryGetValue(key: RealmRegistryKey(type: genericDef),
+                value: out Dictionary<string, List<RoutineInfo>>? defByName) &&
+            defByName.TryGetValue(key: name, value: out List<RoutineInfo>? defList))
+        {
+            AddResolvedOwnMemberRoutines(type: type,
+                defByName: new Dictionary<string, List<RoutineInfo>>(comparer: StringComparer.Ordinal)
+                {
+                    [key: name] = defList
+                },
+                result: result);
+        }
+
+        _namedMemberRoutinesForTypeCache[key: key] = result;
+        return result;
+    }
+
+    private readonly Dictionary<(string, string), List<RoutineInfo>> _namedMemberRoutinesForTypeCache = [];
+
     /// <summary>The routines of a concrete generic resolution's definition, written for that resolution (see
     /// <see cref="GetOwnMemberRoutinesResolved"/>), cached per resolution.</summary>
     private List<RoutineInfo> DefinitionMemberRoutinesFor(TypeSymbol type)
@@ -4512,8 +4577,9 @@ public sealed partial class TypeRegistry
     /// <summary>The work of <see cref="GetLifecycle"/>, without the memo.</summary>
     private Lifecycle FindLifecycle(TypeSymbol type)
     {
-        var own = GetOwnMemberRoutinesResolved(type: type)
-           .ToList();
+        var own = new List<RoutineInfo>(collection: GetOwnMemberRoutinesResolvedNamed(type: type, name: "destruct"));
+        own.AddRange(collection: GetOwnMemberRoutinesResolvedNamed(type: type,
+            name: RuntimeContract.Duplication.Share));
         RoutineInfo? destroy = own
                               .Where(predicate: m =>
                                    m.Name == "destruct" && m.Parameters.Count == 0)
@@ -4737,8 +4803,7 @@ public sealed partial class TypeRegistry
                 return true;
             }
 
-            var fieldOwn = GetOwnMemberRoutinesResolved(type: fieldRec)
-               .ToList();
+            List<RoutineInfo> fieldOwn = GetOwnMemberRoutinesResolvedNamed(type: fieldRec, name: "share");
             if (fieldOwn.Any(predicate: m =>
                     m.Name == "share" && m.Parameters.Count == 0 && !m.IsSynthesized) &&
                 HandWrittenStoreRetains(record: fieldRec))
