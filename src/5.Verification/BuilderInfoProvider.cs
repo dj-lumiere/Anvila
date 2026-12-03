@@ -418,7 +418,9 @@ public static class BuilderInfoProvider
             DeclaredMutation = MutationCategory.Readonly,
             MutationCategory = MutationCategory.Readonly,
             Visibility = VisibilityModifier.Open,
-            IsSynthesized = true
+            IsSynthesized = true,
+            // The builder writes the answer at each call (BuilderQueryInliningPass): there is no body to build.
+            Annotations = ["innate"]
         });
     }
 
@@ -444,7 +446,9 @@ public static class BuilderInfoProvider
             DeclaredMutation = MutationCategory.Readonly,
             MutationCategory = MutationCategory.Readonly,
             Visibility = VisibilityModifier.Open,
-            IsSynthesized = true
+            IsSynthesized = true,
+            // The builder writes the answer at each call (BuilderQueryInliningPass): there is no body to build.
+            Annotations = ["innate"]
         });
     }
 
@@ -476,7 +480,9 @@ public static class BuilderInfoProvider
             DeclaredMutation = MutationCategory.Readonly,
             MutationCategory = MutationCategory.Readonly,
             Visibility = VisibilityModifier.Open,
-            IsSynthesized = true
+            IsSynthesized = true,
+            // The builder writes the answer at each call (BuilderQueryInliningPass): there is no body to build.
+            Annotations = ["innate"]
         });
     }
 }

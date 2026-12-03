@@ -1888,6 +1888,13 @@ public sealed class GenericMonomorphizationPass(DesugaringContext ctx)
                 return;
             }
 
+            // An `@innate` routine (`T.type_name`) has no body: the builder writes its answer at each call. A body
+            // built for it would be emitted as an empty definition nothing calls.
+            if (r.GenericDefinition.Annotations.Contains(value: "innate"))
+            {
+                return;
+            }
+
             // A routine written for every type of a kind (`routine T.hash(...) needs ChoiceType T`) is a derive
             // template: its body is cloned and analyzed per owner (MaterializeDeriveTemplateBodyIfNeeded), not
             // instantiated from the unanalyzed source. Its recovery variant is not: that body is the variant built
