@@ -223,8 +223,8 @@ public enum SemanticDiagnosticCode
     /// <summary>Import declarations must appear before other declarations in a file.</summary>
     ImportPositionViolation = 114,
 
-    /// <summary>Cannot import non-open symbol from another module.</summary>
-    ImportNonOpenSymbol = 115,
+    /// <summary>An import names a member its module doesn't declare (<c>import Shapes.perimter</c>).</summary>
+    ImportedMemberNotFound = 115,
 
     /// <summary>A file of a language with a standard library of its own imports a standard library module only the
     /// Revare standard library has (a Mielia file importing BuilderQuery).</summary>

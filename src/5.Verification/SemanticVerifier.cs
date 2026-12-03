@@ -618,6 +618,7 @@ public sealed partial class SemanticVerifier
         Mark(label: "Phase 3 Stub synthesis");
         RunPhase4SyntaxPrepass(program: program);
         Mark(label: "Phase 4 Syntax prepass");
+        ReportMissingImportedMembers(files: [_currentFilePath]);
         RunPhase5SemanticAnalysis(program: program);
         Mark(label: "Phase 5 Semantic analysis");
         // Failability inference: recompute RoutineInfo.IsFailable from throw + propagated
@@ -3029,6 +3030,7 @@ public sealed partial class SemanticVerifier
         Mark(label: "Phase 4 per-file -> syntax-only desugaring");
 
         // Phase 5: Analyze bodies per file (expressions need correct import scoping)
+        ReportMissingImportedMembers(files: files.Select(selector: f => f.FilePath).ToList());
         _registry.PrepareDispatchMembers();
         foreach ((Program program, string filePath) in files)
         {

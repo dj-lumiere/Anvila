@@ -32,8 +32,31 @@ public sealed class ImportScopes(TypeRegistry registry)
 
     private readonly Dictionary<string, FileScope> _byFile = new(comparer: StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Every member an import names, with the file and the import that name it, in the order recorded.
+    /// </summary>
+    private readonly List<(string File, string Module, string Member, SourceLocation Location)> _namedMembers = [];
+
     /// <summary>Forgets every file (a new build).</summary>
-    public void Clear() => _byFile.Clear();
+    public void Clear()
+    {
+        _byFile.Clear();
+        _namedMembers.Clear();
+    }
+
+    /// <summary>
+    /// The members the imports of <paramref name="files"/> name that their module doesn't declare
+    /// (<c>import Shapes.perimter</c>). A name that is also a source file's name (<c>import Fun2.A</c> naming the file
+    /// <c>Fun2/A</c>, per <paramref name="namesAFile"/>) names that file, not a member. Read once every file's
+    /// declarations are registered.
+    /// </summary>
+    public IEnumerable<(string Module, string Member, SourceLocation Location)> MissingMembers(
+        IReadOnlySet<string> files, Func<string, bool> namesAFile)
+    {
+        return _namedMembers.Where(predicate: m => files.Contains(item: m.File) &&
+                                                   !IsModuleMember(module: m.Module, name: m.Member) &&
+                                                   !namesAFile(arg: m.Member))
+                            .Select(selector: m => (m.Module, m.Member, m.Location));
+    }
 
     /// <summary>Records what <paramref name="import"/> of <paramref name="file"/> lets the file name, the import
     /// resolved to <paramref name="module"/>.</summary>
@@ -53,6 +76,11 @@ public sealed class ImportScopes(TypeRegistry registry)
         {
             member = import.ModulePath[(dot + 1)..];
             names = [member];
+        }
+
+        foreach (string named in names ?? [])
+        {
+            _namedMembers.Add(item: (file, module, named, import.Location));
         }
 
         if (import.Alias != null && member != null)

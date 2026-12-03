@@ -411,7 +411,7 @@ public sealed class BuildDriver
     {
         string? resolvedPath = _resolver.TryResolveImport(importPath: import.ModulePath);
 
-        if (resolvedPath != null && ImportsModuleMissingFromOwnStdlib(import: import, filePath: filePath,
+        if (resolvedPath != null && ImportsModuleMissingFromOwnStdlib(modulePath: import.ModulePath, filePath: filePath,
                 resolvedPath: resolvedPath) is { } language)
         {
             string module = import.ModulePath.Split(separator: '.')[0];
@@ -455,8 +455,57 @@ public sealed class BuildDriver
             Message: StandardModules.GoneModuleMessage(module: import.ModulePath) ??
                      (folderMessage.Length > 0
                          ? folderMessage
-                         : $"Cannot resolve import '{import.ModulePath}'. Module not found."),
+                         : NoModuleMessage(modulePath: import.ModulePath, filePath: filePath)),
             Location: import.Location));
+    }
+
+    /// <summary>
+    /// What an import that finds no module says: where an import path is looked for (the project folder, which is not
+    /// the importing file's folder when the file sits in a folder of its own), and the modules of the same last name the
+    /// file could import instead (<c>Shapes</c> → <c>Geometry/Shapes</c>, <c>Console</c> → <c>IO/Console</c>).
+    /// </summary>
+    private string NoModuleMessage(string modulePath, string filePath)
+    {
+        string module = modulePath.Split(separator: '.')[0];
+        string leaf = module[(module.LastIndexOf(value: '/') + 1)..];
+        string extension = Path.GetExtension(path: filePath);
+        string root = Path.GetFullPath(path: _projectRoot);
+        string stdlib = Path.GetFullPath(path: _stdlibRoot);
+        var candidates = _resolver.ModulesNamed(leaf: leaf)
+                                  .Where(predicate: c => !string.Equals(a: c.Module, b: module,
+                                                             comparisonType: StringComparison.OrdinalIgnoreCase) &&
+                                                         Path.GetFullPath(path: c.File) != Path.GetFullPath(path: filePath) &&
+                                                         ImportsModuleMissingFromOwnStdlib(modulePath: c.Module,
+                                                             filePath: filePath, resolvedPath: c.File) == null)
+                                  .Take(count: 3)
+                                  .ToList();
+        string place = $"An import names a file by where it is in the project folder `{root}`: `import {leaf}` reads " +
+                       $"`{leaf}{extension}` in that folder, and `import Geometry/{leaf}` reads `{leaf}{extension}` in " +
+                       "its folder `Geometry`.";
+        if (candidates.Count == 0)
+        {
+            return $"There is no module '{module}'. {place} No such file is there, and the standard library has no " +
+                   $"module named '{leaf}'.";
+        }
+
+        string Where((string Module, string File) c)
+        {
+            string full = Path.GetFullPath(path: c.File);
+            return full.StartsWith(value: stdlib, comparisonType: StringComparison.OrdinalIgnoreCase)
+                ? "the standard library"
+                : $"`{Path.GetRelativePath(relativeTo: root, path: full)}`";
+        }
+
+        string options = string.Join(separator: ", or ", values: candidates.Select(selector: c => $"`import {c.Module}` ({Where(c: c)})"));
+        // A file next to the importing one, in a folder below the project folder, is still named from the project folder.
+        string? importerDir = Path.GetDirectoryName(path: Path.GetFullPath(path: filePath));
+        bool besideImporter = importerDir != null && !string.Equals(a: importerDir, b: root.TrimEnd(Path.DirectorySeparatorChar),
+                                  comparisonType: StringComparison.Ordinal) &&
+                              candidates.Any(predicate: c => Path.GetDirectoryName(path: Path.GetFullPath(path: c.File)) == importerDir);
+        string beside = besideImporter
+            ? " The path starts at the project folder even for a file beside this one."
+            : "";
+        return $"There is no module '{module}'. {place} A module of that name is elsewhere: {options}.{beside}";
     }
 
     /// <summary>
@@ -466,7 +515,7 @@ public sealed class BuildDriver
     /// without a standard library of its own, a module of the project or a library, or one the language's standard
     /// library declares too.
     /// </summary>
-    private string? ImportsModuleMissingFromOwnStdlib(ImportDeclaration import, string filePath, string resolvedPath)
+    private string? ImportsModuleMissingFromOwnStdlib(string modulePath, string filePath, string resolvedPath)
     {
         Language language = Builder.Frontends.Languages.OfFile(fileName: filePath);
         // The standard library's own files reach what they wrap (Mielia's List imports BuilderQuery).
@@ -488,7 +537,7 @@ public sealed class BuildDriver
             return null;
         }
 
-        string module = import.ModulePath.Split(separator: '.')[0];
+        string module = modulePath.Split(separator: '.')[0];
         IReadOnlySet<string> own = StandardLibraryModules(languageDir: Path.Combine(path1: _stdlibRoot, path2: rules.Name));
         return own.Contains(item: module) ? null : rules.Name;
     }
@@ -928,7 +977,9 @@ public sealed class BuildDriver
             return;
         }
 
-        if (importPathString == actualModule)
+        // The file was found ignoring case (`lib/Shapes` for `Lib/Shapes`, the module a folder `lib` gives), as a
+        // member import's path is, so the path names that module.
+        if (string.Equals(a: importPathString, b: actualModule, comparisonType: StringComparison.OrdinalIgnoreCase))
         {
             return;
         }

@@ -153,6 +153,22 @@ public sealed class ModuleResolver
     }
 
     /// <summary>
+    /// The modules whose last name is <paramref name="leaf"/> (<c>Shapes</c> gives <c>Geometry/Shapes</c>), with the file
+    /// each one is in, sorted, from the index and from the project's own files.
+    /// </summary>
+    public List<(string Module, string File)> ModulesNamed(string leaf)
+    {
+        return _index.Concat(second: DerivedModuleFiles())
+                     .Where(predicate: e => !e.Key.Contains(value: '.') &&
+                                            string.Equals(a: e.Key[(e.Key.LastIndexOf(value: '/') + 1)..], b: leaf,
+                                                comparisonType: StringComparison.OrdinalIgnoreCase))
+                     .DistinctBy(keySelector: e => e.Key, comparer: StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(keySelector: e => e.Key, comparer: StringComparer.Ordinal)
+                     .Select(selector: e => (e.Key, e.Value))
+                     .ToList();
+    }
+
+    /// <summary>
     /// Resolves an import path to a single source file without recording a not-found error.
     /// Returns null when no single file matches — the caller decides whether to try a
     /// directory-as-module fallback (see <see cref="EnumerateProjectModuleDirectory"/>) before

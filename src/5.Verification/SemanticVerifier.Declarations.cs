@@ -280,6 +280,26 @@ public sealed partial class SemanticVerifier
         }
     }
 
+    /// <summary>
+    /// Reports every member an import of <paramref name="files"/> names that its module doesn't declare. Without it
+    /// such an import brought the whole module and said nothing. Runs once every file's declarations are registered.
+    /// </summary>
+    private void ReportMissingImportedMembers(IReadOnlyCollection<string> files)
+    {
+        var fileSet = new HashSet<string>(collection: files, comparer: StringComparer.OrdinalIgnoreCase);
+        var stems = new HashSet<string>(collection: files.Select(selector: Path.GetFileNameWithoutExtension)
+                                                         .OfType<string>(),
+            comparer: StringComparer.OrdinalIgnoreCase);
+        foreach ((string module, string member, SourceLocation location) in _registry.ImportScopes.MissingMembers(
+                     files: fileSet, namesAFile: stems.Contains))
+        {
+            ReportError(code: SemanticDiagnosticCode.ImportedMemberNotFound,
+                message: $"The module '{module}' has no type, routine, preset or global named '{member}'. Check the " +
+                         $"spelling against the module, or import the whole module with `import {module}`.",
+                location: location);
+        }
+    }
+
     private void CollectMemberVariableDeclaration(VariableDeclaration memberVariable)
     {
         // MemberVariables are VariableDeclarations within type members
