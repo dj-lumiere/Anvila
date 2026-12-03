@@ -23,7 +23,19 @@ public static class AstWalker
         }
 
         visit(obj: root);
-        foreach (object child in EnumerateChildren(node: root))
+        IEnumerable<object> children = EnumerateChildren(node: root);
+        // Most nodes give their children as an array. Indexing it makes no enumerator.
+        if (children is object[] array)
+        {
+            for (int i = 0; i < array.Length; i++)
+            {
+                Walk(root: array[i], visit: visit);
+            }
+
+            return;
+        }
+
+        foreach (object child in children)
         {
             Walk(root: child, visit: visit);
         }
@@ -300,10 +312,13 @@ public static class AstWalker
 
     private static IEnumerable<object> BlockStatementChildren(BlockStatement s)
     {
-        foreach (Statement child in s.Statements)
+        var children = new object[s.Statements.Count];
+        for (int i = 0; i < children.Length; i++)
         {
-            yield return child;
+            children[i] = s.Statements[index: i];
         }
+
+        return children;
     }
 
     private static IEnumerable<object> WhenStatementChildren(WhenStatement s)
@@ -540,19 +555,24 @@ public static class AstWalker
 
     private static IEnumerable<object> CallExpressionChildren(CallExpression e)
     {
-        yield return e.Callee;
+        int typeArguments = e.TypeArguments?.Count ?? 0;
+        var children = new object[1 + e.Arguments.Count + typeArguments];
+        children[0] = e.Callee;
+        int next = 1;
         foreach (Expression arg in e.Arguments)
         {
-            yield return arg;
+            children[next++] = arg;
         }
 
         if (e.TypeArguments != null)
         {
             foreach (TypeExpression t in e.TypeArguments)
             {
-                yield return t;
+                children[next++] = t;
             }
         }
+
+        return children;
     }
 
     private static IEnumerable<object> CreatorExpressionChildren(CreatorExpression e)
@@ -607,13 +627,18 @@ public static class AstWalker
 
     private static IEnumerable<object> TypeExpressionChildren(TypeExpression e)
     {
-        if (e.GenericArguments != null)
+        if (e.GenericArguments is not { Count: > 0 } arguments)
         {
-            foreach (TypeExpression t in e.GenericArguments)
-            {
-                yield return t;
-            }
+            return Array.Empty<object>();
         }
+
+        var children = new object[arguments.Count];
+        for (int i = 0; i < children.Length; i++)
+        {
+            children[i] = arguments[index: i];
+        }
+
+        return children;
     }
 
     private static IEnumerable<object> GenericMemberRoutineCallExpressionChildren(

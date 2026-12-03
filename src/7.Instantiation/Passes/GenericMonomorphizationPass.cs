@@ -1082,6 +1082,15 @@ public sealed class GenericMonomorphizationPass(DesugaringContext ctx)
         private readonly HashSet<TypeSymbol> _reachedOwners =
             new(comparer: ReferenceEqualityComparer.Instance);
 
+        // The nodes and expressions of the body being walked, kept between bodies so each walk reuses their space.
+        // A walk never starts another walk of this collector: a discovery only queues a body.
+        private readonly List<object> _walkedNodes = [];
+        private readonly List<Expression> _walkedExpressions = [];
+
+        // System's crash_report routines, looked up once they exist.
+        private RoutineInfo? _crashReport;
+        private RoutineInfo? _crashReportRethrown;
+
         internal int Run(IEnumerable<(string Key, Statement Body)> entrySeeds)
         {
             // SEED with the entry-point BODIES directly (start()/@test/@bench — their RoutineDeclaration.Body
@@ -1179,8 +1188,19 @@ public sealed class GenericMonomorphizationPass(DesugaringContext ctx)
             // the crash formatter closure. Mirrors EmitThrow exactly (every reached throw ⇒ crash_message).
             // The nodes are collected before anything is discovered: a discovery can analyze a library file on
             // demand, and that lowers bodies in place, this one included.
-            var walkedNodes = new List<object>();
+            List<object> walkedNodes = _walkedNodes;
+            walkedNodes.Clear();
             AstWalker.Walk(root: body, visit: walkedNodes.Add);
+            List<Expression> walkedExpressions = _walkedExpressions;
+            walkedExpressions.Clear();
+            foreach (object node in walkedNodes)
+            {
+                if (node is Expression expression)
+                {
+                    walkedExpressions.Add(item: expression);
+                }
+            }
+
             walkedNodes.ForEach(
                 action: n =>
                 {
@@ -1208,10 +1228,10 @@ public sealed class GenericMonomorphizationPass(DesugaringContext ctx)
                     }
 
                     // CrashLoweringPass (Phase 9) writes the crash out as a crash_report call.
-                    Discover(r: CrashReportRoutine(registry: _ctx.Registry));
+                    Discover(r: _crashReport ??= CrashReportRoutine(registry: _ctx.Registry));
                     if (IsRethrow(node: n))
                     {
-                        Discover(r: CrashReportRethrownRoutine(registry: _ctx.Registry));
+                        Discover(r: _crashReportRethrown ??= CrashReportRethrownRoutine(registry: _ctx.Registry));
                     }
 
                     // The report is headed by the thrown error's crash title.
@@ -1233,8 +1253,6 @@ public sealed class GenericMonomorphizationPass(DesugaringContext ctx)
                         _ => null
                     });
                 });
-            var walkedExpressions = new List<Expression>();
-            AstWalker.WalkExpressions(root: body, visit: walkedExpressions.Add);
             // The name a call is written with is the call's, not a routine value: the call's own (rebound)
             // routine is the one it reaches. In a generic routine's instance the name may still carry the
             // template's binding (`twice[T]`'s variant), which is never emitted.

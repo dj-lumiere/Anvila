@@ -948,6 +948,41 @@ public sealed partial class TypeRegistry
         return byName?.Values.SelectMany(selector: VisibleOverloads) ?? Enumerable.Empty<RoutineInfo>();
     }
 
+    /// <summary>The free-routine overload lists whose routines are called <paramref name="name"/>. Free routines are
+    /// stored under their base name, which is the bare name or <c>Module.name</c>, so the lists for one bare name are
+    /// the entries whose key ends with it. The index is rebuilt when the store gains a name or is replaced.</summary>
+    private List<List<RoutineInfo>> FreeOverloadListsNamed(Dictionary<string, List<RoutineInfo>> byName,
+        string name)
+    {
+        if (!ReferenceEquals(objA: _freeNameIndexSource, objB: byName) || _freeNameIndexCount != byName.Count)
+        {
+            _freeNameIndex.Clear();
+            foreach ((string key, List<RoutineInfo> list) in byName)
+            {
+                int dot = key.LastIndexOf(value: '.');
+                string bare = dot < 0 ? key : key[(dot + 1)..];
+                if (!_freeNameIndex.TryGetValue(key: bare, value: out List<List<RoutineInfo>>? lists))
+                {
+                    lists = [];
+                    _freeNameIndex[key: bare] = lists;
+                }
+
+                lists.Add(item: list);
+            }
+
+            _freeNameIndexSource = byName;
+            _freeNameIndexCount = byName.Count;
+        }
+
+        return _freeNameIndex.TryGetValue(key: name, value: out List<List<RoutineInfo>>? found)
+            ? found
+            : [];
+    }
+
+    private readonly Dictionary<string, List<List<RoutineInfo>>> _freeNameIndex = new(comparer: StringComparer.Ordinal);
+    private Dictionary<string, List<RoutineInfo>>? _freeNameIndexSource;
+    private int _freeNameIndexCount;
+
     /// <summary>
     /// The routines of one name the code being analyzed sees. A program of a realm that writes its own surface
     /// routines sees each in place of the shared overload called the same way (the same parameter names:
@@ -959,11 +994,21 @@ public sealed partial class TypeRegistry
     /// </summary>
     internal List<RoutineInfo> VisibleOverloads(List<RoutineInfo> overloads)
     {
-        if (!overloads.Any(predicate: r => r.SurfaceRealm != null))
+        // Most names have no surface routine. That case is checked without a lambda, since this runs for every
+        // lookup and a capturing lambda in the same method would allocate on each call.
+        foreach (RoutineInfo routine in overloads)
         {
-            return overloads;
+            if (routine.SurfaceRealm != null)
+            {
+                return SurfaceVisibleOverloads(overloads: overloads);
+            }
         }
 
+        return overloads;
+    }
+
+    private List<RoutineInfo> SurfaceVisibleOverloads(List<RoutineInfo> overloads)
+    {
         string? viewer = _surfaceViewSet
             ? _surfaceView
             : _stdlibSourceScopes == 0

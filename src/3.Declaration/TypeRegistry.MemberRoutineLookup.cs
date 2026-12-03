@@ -984,7 +984,11 @@ public sealed partial class TypeRegistry
     private void UpdateFreeRoutineOverload(RoutineInfo routine, RoutineInfo updatedRoutine,
         string baseName)
     {
-        if (FreeOverloads(baseName: baseName) is not { } overloadList)
+        // The stored list itself, not the visible view of it: with a surface routine of the same name the view is a
+        // filtered copy, and a change to it would be lost.
+        if (!_routinesByOwner.TryGetValue(key: FreeOwnerKey,
+                value: out Dictionary<string, List<RoutineInfo>>? byName) ||
+            !byName.TryGetValue(key: baseName, value: out List<RoutineInfo>? overloadList))
         {
             return;
         }
@@ -1512,10 +1516,10 @@ public sealed partial class TypeRegistry
             return null;
         }
 
-        string wantKey = string.Join(separator: ",",
-            values: argTypes.Select(selector: RoutineInfo.GetTypeIdentity));
+        string[]? want = null;
         RoutineInfo? withDefaults = null;
-        foreach (RoutineInfo routine in OwnerMemberRoutines(byName: byName))
+        foreach (List<RoutineInfo> overloads in FreeOverloadListsNamed(byName: byName, name: bareName))
+        foreach (RoutineInfo routine in VisibleOverloads(overloads: overloads))
         {
             if (routine.Name != bareName || routine.IsGenericDefinition ||
                 !TakesLeadingArguments(routine: routine, count: argTypes.Count))
@@ -1523,10 +1527,8 @@ public sealed partial class TypeRegistry
                 continue;
             }
 
-            string haveKey = string.Join(separator: ",",
-                values: routine.Parameters.Take(count: argTypes.Count)
-                               .Select(selector: p => RoutineInfo.GetTypeIdentity(type: p.Type)));
-            if (haveKey != wantKey)
+            want ??= argTypes.Select(selector: RoutineInfo.GetTypeIdentity).ToArray();
+            if (!LeadingParameterTypesAre(routine: routine, identities: want))
             {
                 continue;
             }
@@ -1545,6 +1547,20 @@ public sealed partial class TypeRegistry
         return withDefaults;
     }
 
+    /// <summary>Whether the first parameters of <paramref name="routine"/> have exactly these type identities.</summary>
+    private static bool LeadingParameterTypesAre(RoutineInfo routine, string[] identities)
+    {
+        for (int i = 0; i < identities.Length; i++)
+        {
+            if (RoutineInfo.GetTypeIdentity(type: routine.Parameters[index: i].Type) != identities[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Whether <paramref name="routine"/> has at least <paramref name="count"/> parameters and every one
     /// after the first <paramref name="count"/> has a default value.</summary>
     private static bool TakesLeadingArguments(RoutineInfo routine, int count)
@@ -1557,7 +1573,8 @@ public sealed partial class TypeRegistry
     {
         return _routinesByOwner.TryGetValue(key: FreeOwnerKey,
             value: out Dictionary<string, List<RoutineInfo>>? byName)
-            ? OwnerMemberRoutines(byName: byName)
+            ? FreeOverloadListsNamed(byName: byName, name: name)
+             .SelectMany(selector: VisibleOverloads)
              .Where(predicate: r => r.Name == name && r.IsGenericDefinition)
              .ToList()
             : [];
