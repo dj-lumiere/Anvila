@@ -204,6 +204,11 @@ public partial class SourceLexer
             _ => TokenType.LeftBrace
         };
         AddToken(type: type);
+        if (_bracketDepth == 0)
+        {
+            _outermostOpenBracket = _tokens[^1];
+        }
+
         _bracketDepth++;
     }
 

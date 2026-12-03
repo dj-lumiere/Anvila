@@ -64,6 +64,17 @@ public partial class SourceLexer
             return;
         }
 
+        // A declaration at the start of a line cannot be inside a bracket: the brackets before it were never closed.
+        // The line starts afresh, so the error stays in the statement that left them open and the declarations
+        // after it still parse.
+        if (_bracketDepth > 0 && spaces == 0 && StartsWithDeclarationWord())
+        {
+            _bracketDepth = 0;
+            // The end of the open statement stands at the bracket and carries it, so the error names that bracket.
+            Token open = _outermostOpenBracket!;
+            _tokens.Add(item: open with { Type = TokenType.Newline });
+        }
+
         // Skip INDENT/DEDENT inside brackets (L21)
         if (_bracketDepth > 0)
         {
@@ -226,6 +237,19 @@ public partial class SourceLexer
     /// swallow those arms. No statement or <c>when</c> arm begins with <c>and</c>/<c>or</c> or with a
     /// single <c>.</c>, so these are unambiguous. A <c>...</c> and a <c>.</c> before a digit are not member access.
     /// </remarks>
+    /// <summary>Words that start a declaration and never appear first on a line of an expression.</summary>
+    private static readonly string[] DeclarationWords =
+    [
+        "routine", "entity", "record", "choice", "flags", "variant", "protocol", "crashable", "global", "preset",
+        "import", "module", "define", "secret", "posted", "common", "infallible", "dangerous"
+    ];
+
+    /// <summary>Whether the line at the current position starts with a declaration word or an annotation.</summary>
+    private bool StartsWithDeclarationWord()
+    {
+        return Peek() == '@' || DeclarationWords.Any(predicate: MatchesKeywordAhead);
+    }
+
     private bool StartsWithContinuationOperator()
     {
         // Require a trailing word boundary so identifiers like `orange` or `android` are not misread as

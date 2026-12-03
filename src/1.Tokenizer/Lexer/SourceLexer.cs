@@ -32,6 +32,9 @@ public sealed partial class SourceLexer
     /// <summary>The last line ended with a comma outside brackets, so a deeper next line continues it.</summary>
     private bool _continuesAfterComma;
     private int _bracketDepth;
+
+    /// <summary>The bracket that opened the current bracket nesting, while one is open.</summary>
+    private Token? _outermostOpenBracket;
     private bool _hasDefinitions;
 
     #endregion

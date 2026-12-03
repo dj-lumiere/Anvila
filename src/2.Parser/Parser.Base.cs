@@ -599,7 +599,7 @@ public partial class Parser
     {
         Token token = CurrentToken;
         return new GrammarException(code: GrammarDiagnosticCode.UnexpectedToken,
-            message: message,
+            message: UnclosedBracketMessage(token: token) ?? message,
             fileName: FileName,
             line: token.Line,
             column: token.Column,
@@ -616,7 +616,7 @@ public partial class Parser
     protected GrammarException ThrowParseError(string message, Token token)
     {
         return new GrammarException(code: GrammarDiagnosticCode.UnexpectedToken,
-            message: message,
+            message: UnclosedBracketMessage(token: token) ?? message,
             fileName: FileName,
             line: token.Line,
             column: token.Column,
@@ -634,11 +634,34 @@ public partial class Parser
     {
         Token token = CurrentToken;
         return new GrammarException(code: code,
-            message: message,
+            message: UnclosedBracketMessage(token: token) ?? message,
             fileName: FileName,
             line: token.Line,
             column: token.Column,
             language: _language) { Fix = fix };
+    }
+
+    /// <summary>
+    /// The message for an error met at the end the lexer gives a bracket that is never closed (a declaration line
+    /// came first): that end stands at the bracket and carries it as its text. Null for any other token.
+    /// </summary>
+    private static string? UnclosedBracketMessage(Token token)
+    {
+        if (token.Type != TokenType.Newline)
+        {
+            return null;
+        }
+
+        string? closer = token.Text switch
+        {
+            "(" => ")",
+            "[" => "]",
+            "{" => "}",
+            _ => null
+        };
+        return closer == null
+            ? null
+            : $"This '{token.Text}' is never closed: the next declaration starts before its '{closer}'.";
     }
 
     /// <summary>Whether the declaration being parsed was written `infallible`, and the token that said so.</summary>
