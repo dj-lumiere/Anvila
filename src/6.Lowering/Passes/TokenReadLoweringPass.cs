@@ -453,6 +453,41 @@ internal sealed class TokenReadLoweringPass(PostprocessingContext ctx) : AstRewr
         };
     }
 
+    /// <summary>A tuple literal reads each value's token whose item is not itself a token: analysis typed that item as
+    /// the value.</summary>
+    protected override Expression VisitTupleLiteral(TupleLiteralExpression e)
+    {
+        Expression visited = base.VisitTupleLiteral(e: e);
+        if (visited is not TupleLiteralExpression tuple ||
+            tuple.ResolvedType is not TupleTypeSymbol { ElementTypes: var slots } ||
+            slots.Count != tuple.Elements.Count)
+        {
+            return visited;
+        }
+
+        List<Expression> read = tuple.Elements.Select(selector: (element, i) =>
+                                           IsToken(type: slots[index: i]) ||
+                                           slots[index: i] is GenericParameterTypeSymbol or AssociatedProjectionTypeSymbol
+                                               ? element
+                                               : Read(expr: element))
+                                      .ToList();
+        return read.SequenceEqual(second: tuple.Elements) ? visited : tuple with { Elements = read };
+    }
+
+    /// <summary>A list literal reads each value's token when its element type is not itself a token.</summary>
+    protected override Expression VisitListLiteral(ListLiteralExpression e)
+    {
+        Expression visited = base.VisitListLiteral(e: e);
+        if (visited is not ListLiteralExpression list ||
+            list.ResolvedType is not { TypeArguments: [{ } element, ..] } || IsToken(type: element))
+        {
+            return visited;
+        }
+
+        List<Expression> read = list.Elements.Select(selector: Read).ToList();
+        return read.SequenceEqual(second: list.Elements) ? visited : list with { Elements = read };
+    }
+
     private static bool IsToken(TypeSymbol? type)
     {
         return type is RecordTypeSymbol token && IsTokenTypeName(name: (token.GenericDefinition ?? token).BareName);

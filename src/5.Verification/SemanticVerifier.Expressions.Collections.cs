@@ -321,8 +321,10 @@ public sealed partial class SemanticVerifier
         if (list.Elements.Count > 0)
         {
             // Infer from first element, propagating expected element type.
+            // A list never holds a reference, so a value's reference (`for a in xs` hands out `@S64`) puts the value in.
             TypeSymbol first = AnalyzeExpression(expression: list.Elements[index: 0],
                 expectedType: expectedElementType);
+            first = ValueTokenTarget(type: first) ?? first;
             // An element type written or given by the context (`var keys: List[Key] = [1, "two"]`) is the type, and
             // every element is checked against it, the first one too: the literal has the type the context gives.
             bool written = expectedElementType is not null and not ErrorTypeSymbol;
@@ -840,6 +842,14 @@ public sealed partial class SemanticVerifier
             TypeSymbol? elemExpected = expectedElementTypes?[i];
             TypeSymbol elementType = AnalyzeExpression(expression: tuple.Elements[i],
                 expectedType: elemExpected);
+            // A tuple never holds a reference, so a value's reference (`for a in xs` hands out `@S64`) puts the value
+            // in, unless the place is written as a reference or as a type that may be one once instantiated (a type
+            // parameter, an iterator's `Item`).
+            if (elemExpected is not (GenericParameterTypeSymbol or AssociatedProjectionTypeSymbol) &&
+                (elemExpected is null || !IsAccessToken(type: elemExpected)))
+            {
+                elementType = ValueTokenTarget(type: elementType) ?? elementType;
+            }
             // An entity item inferred from its value is a shared handle slot in Mielia, as one written in the type is.
             // A bare entity written where the type says a handle (`Roamed[E]`) is that handle: the tuple has the type it is
             // expected to have.
