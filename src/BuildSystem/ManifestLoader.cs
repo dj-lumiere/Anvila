@@ -574,14 +574,14 @@ public static class ManifestLoader
     private static void ParseTargetLibraries(TomlTable table, BuildTarget target,
         string manifestDir)
     {
-        // `module_paths` = folders whose modules join the solution, relative to the manifest. Accept a single string or
+        // `module_paths` = folders whose modules join the project, relative to the manifest. Accept a single string or
         // an array of strings. A library is a sealed package (`c_libraries`, `[libraries.NAME]`), so the old `library`
         // key for source folders is an error that names the new one.
         if (table.ContainsKey(key: "library"))
         {
             throw new InvalidOperationException(
                 message: $"{ManifestFileName}: [target] library is named module_paths: module_paths = [\"../shared\"] " +
-                         "lists the folders whose modules join the solution.");
+                         "lists the folders whose modules join the project.");
         }
 
         if (table.TryGetValue(key: "module_paths", value: out object? modulePathsObj))
