@@ -14,8 +14,8 @@ public sealed record DocNote(SemanticWarningCode Code, string Message, SourceLoc
 /// The notes about doc comments (<c>note[RV-W305]</c> to <c>note[RV-W308]</c>). Every routine of a library or
 /// example file carries a <c>###</c> doc comment right above it: what it does, a <c>:param name:</c> line for each
 /// parameter but <c>me</c>, and a <c>:returns:</c> line when it gives a result. Revare holds every routine to
-/// all four notes. Mielia asks for the comment only on a routine of a module another file imports, and for its
-/// <c>:param</c> lines wherever a comment exists (it has no <c>:returns:</c> note).
+/// all four notes. Mielia never asks for the comment and checks only the <c>:param</c> lines of a comment that is
+/// there (it has no <c>:returns:</c> note).
 /// <para>A file under a folder named <c>tests</c>, <c>playground</c>, <c>scratch</c> or <c>generated</c> (below its
 /// project folder) is not held to the rule: golden tests, throwaway programs and a generator's output are not
 /// documentation.</para>
@@ -65,10 +65,8 @@ public static class DocLint
 
     /// <summary>
     /// The notes for the routines of <paramref name="program"/> (a file of <paramref name="language"/>).
-    /// <paramref name="isImported"/> says whether another file imports the file's module, which is what makes Mielia
-    /// ask for a doc comment at all.
     /// </summary>
-    public static List<DocNote> Check(Program program, string file, Language language, bool isImported)
+    public static List<DocNote> Check(Program program, string file, Language language)
     {
         var notes = new List<DocNote>();
         if (!IsLibraryFile(file: file))
@@ -84,8 +82,7 @@ public static class DocLint
             if (node is RoutineDeclaration { IsScriptEntry: false, IsBuilderWritten: false } routine &&
                 !IsEntryPoint(routine: routine))
             {
-                CheckRoutine(routine: routine, revare: revare, requireDoc: revare || isImported,
-                    notes: notes);
+                CheckRoutine(routine: routine, revare: revare, notes: notes);
             }
         }
 
@@ -97,19 +94,17 @@ public static class DocLint
         return routine.Name == "start" && routine.OwnerName is null && routine.Parameters.Count == 0;
     }
 
-    private static void CheckRoutine(RoutineDeclaration routine, bool revare, bool requireDoc, List<DocNote> notes)
+    private static void CheckRoutine(RoutineDeclaration routine, bool revare, List<DocNote> notes)
     {
         string name = routine.Name;
         if (string.IsNullOrWhiteSpace(value: routine.Documentation))
         {
-            if (requireDoc)
+            if (revare)
             {
-                string tail = revare
-                    ? "a `:param` line for each parameter and a `:returns:` line when it gives a result"
-                    : "a `:param` line for each parameter";
                 notes.Add(item: new DocNote(Code: SemanticWarningCode.RoutineHasNoDocComment,
                     Message: $"The routine '{name}' has no doc comment. Write `###` lines right above it that say " +
-                             $"what it does, with {tail}.",
+                             "what it does, with a `:param` line for each parameter and a `:returns:` line when it " +
+                             "gives a result.",
                     Location: routine.Location));
             }
 

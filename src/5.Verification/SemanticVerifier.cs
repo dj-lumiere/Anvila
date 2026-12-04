@@ -834,9 +834,7 @@ public sealed partial class SemanticVerifier
         CheckSharedDeclarationsAreBound(program: program);
         if (program.Location.FileName is { Length: > 0 } ownFile)
         {
-            ReportDocNotes(files: [(program, ownFile)],
-                importSnapshots: new Dictionary<string, HashSet<string>>(),
-                moduleNameSnapshots: new Dictionary<string, string?>());
+            ReportDocNotes(files: [(program, ownFile)]);
         }
 
         CheckShapeEffects(programs: [program]);
@@ -3045,7 +3043,7 @@ public sealed partial class SemanticVerifier
 
         _registry.SourceFile = string.Empty;
 
-        ReportDocNotes(files: files, importSnapshots: importSnapshots, moduleNameSnapshots: moduleNameSnapshots);
+        ReportDocNotes(files: files);
         CheckShapeEffects(programs: files.Select(selector: f => f.Program));
 
         // Per-file resolution realm is a body-analysis convenience only; global passes (synthesis,
@@ -3896,22 +3894,10 @@ public sealed partial class SemanticVerifier
     }
 
     /// <summary>
-    /// The notes about doc comments (see <see cref="Builder.Documentation.DocLint"/>) for the user's files. A Mielia
-    /// routine needs its comment only when another file of the build imports its module.
+    /// The notes about doc comments (see <see cref="Builder.Documentation.DocLint"/>) for the user's files.
     /// </summary>
-    private void ReportDocNotes(List<(Program Program, string FilePath)> files,
-        Dictionary<string, HashSet<string>> importSnapshots, Dictionary<string, string?> moduleNameSnapshots)
+    private void ReportDocNotes(List<(Program Program, string FilePath)> files)
     {
-        var imported = new HashSet<string>(comparer: StringComparer.Ordinal);
-        foreach ((string importer, HashSet<string> modules) in importSnapshots)
-        {
-            string? own = moduleNameSnapshots.GetValueOrDefault(key: importer);
-            foreach (string module in modules.Where(predicate: m => m != own))
-            {
-                imported.Add(item: module);
-            }
-        }
-
         foreach ((Program program, string filePath) in files)
         {
             if (IsStdlibFile(filePath: filePath) || !Builder.Frontends.Languages.HasSourceExtension(fileName: filePath))
@@ -3919,12 +3905,9 @@ public sealed partial class SemanticVerifier
                 continue;
             }
 
-            string? module = moduleNameSnapshots.GetValueOrDefault(key: filePath);
-            bool isImported = !string.IsNullOrEmpty(value: module) && imported.Contains(item: module);
             foreach (Builder.Documentation.DocNote note in Builder.Documentation.DocLint.Check(program: program,
                          file: filePath,
-                         language: Builder.Frontends.Languages.OfFile(fileName: filePath),
-                         isImported: isImported))
+                         language: Builder.Frontends.Languages.OfFile(fileName: filePath)))
             {
                 ReportNotice(code: note.Code, message: note.Message, location: note.Location);
             }

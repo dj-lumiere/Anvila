@@ -1233,8 +1233,7 @@ internal partial class Program
                 fileName: filePath) { PrintsErrors = false };
             shown.AddRange(collection: Builder.Documentation.DocLint.Check(program: parser.Parse(),
                 file: filePath,
-                language: fileLanguage,
-                isImported: true));
+                language: fileLanguage));
         }
 
         if (shown.Count == 0)
