@@ -1,3 +1,5 @@
+using SyntaxTree;
+using TypeModel.Symbols;
 using TypeModel.Types;
 
 namespace Builder.Declaration;
@@ -217,5 +219,31 @@ internal static class ImplicitToken
         return definition.IsGenericDefinition && resolution.TypeArguments is { Count: > 0 } args &&
                args.Count == definition.GenericParameters!.Count &&
                args.All(predicate: a => a is GenericParameterTypeSymbol);
+    }
+}
+
+/// <summary>The parameters of a foreign C routine as C sees them.</summary>
+internal static class CParameter
+{
+    /// <summary>
+    /// A parameter of a C routine. A reference to a record (<c>%Rect</c>, <c>@Rect</c>) is C's pointer to the struct:
+    /// the routine takes the record's address, and the generation a reference carries means nothing to C.
+    /// </summary>
+    public static ParamInfo Of(Parameter param, TypeSymbol type, string? callingConvention)
+    {
+        if ((callingConvention ?? "C") != "llvm" &&
+            ImplicitToken.IsTokenParameter(parameter: type, tokenKind: out _, target: out TypeSymbol pointee) &&
+            pointee is RecordTypeSymbol)
+        {
+            return new ParamInfo(name: param.Name, type: pointee)
+            {
+                DefaultValue = param.DefaultValue, IsVariadicParam = param.IsVariadic, IsByReference = true
+            };
+        }
+
+        return new ParamInfo(name: param.Name, type: type)
+        {
+            DefaultValue = param.DefaultValue, IsVariadicParam = param.IsVariadic
+        };
     }
 }

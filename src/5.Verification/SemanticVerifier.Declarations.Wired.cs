@@ -163,10 +163,8 @@ public sealed partial class SemanticVerifier
         foreach (Parameter param in external.Parameters)
         {
             TypeSymbol paramType = ResolveType(typeExpr: param.Type);
-            parameters.Add(item: new ParamInfo(name: param.Name, type: paramType)
-            {
-                DefaultValue = param.DefaultValue, IsVariadicParam = param.IsVariadic
-            });
+            parameters.Add(item: Declaration.CParameter.Of(param: param, type: paramType,
+                callingConvention: external.CallingConvention));
         }
 
         TypeSymbol? returnType = external.ReturnType != null

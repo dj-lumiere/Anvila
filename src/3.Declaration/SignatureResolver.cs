@@ -1429,10 +1429,8 @@ internal sealed class SignatureResolver
                 ? _typeResolver.ResolveType(typeExpr: param.Type)
                 : ErrorTypeSymbol.Instance;
 
-            parameters.Add(item: new ParamInfo(name: param.Name, type: paramType)
-            {
-                DefaultValue = param.DefaultValue
-            });
+            parameters.Add(item: CParameter.Of(param: param, type: paramType,
+                callingConvention: externalDecl.CallingConvention));
         }
 
         // Resolve return type. Top-level `T` legal; nested `T` in generic args rejected.

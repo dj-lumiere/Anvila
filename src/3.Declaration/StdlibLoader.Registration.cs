@@ -548,12 +548,8 @@ public sealed partial class StdlibLoader
                 typeExpr: param.Type,
                 genericParams: genericCtx,
                 moduleName: moduleName);
-            parameters.Add(
-                item: new ParamInfo(name: param.Name,
-                    type: paramType ?? ErrorTypeSymbol.Instance)
-                {
-                    DefaultValue = param.DefaultValue, IsVariadicParam = param.IsVariadic
-                });
+            parameters.Add(item: CParameter.Of(param: param, type: paramType ?? ErrorTypeSymbol.Instance,
+                callingConvention: external.CallingConvention));
         }
 
         // Resolve return type
