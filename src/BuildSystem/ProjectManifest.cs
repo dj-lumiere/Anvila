@@ -119,6 +119,11 @@ public sealed class BuildTarget
     /// no longer a separate opt-in — it is part of the incremental JIT path.</summary>
     public bool Incremental { get; set; }
 
+    /// <summary>Keep a Mielia program's JIT session open while it runs and swap in the routines of every source file
+    /// saved meanwhile (<c>[target] hot-reload</c>, with <c>mode = "debug-jit"</c>). Consumed by
+    /// <c>Program.RunHotReload</c>.</summary>
+    public bool HotReload { get; set; }
+
     /// <summary>The backend that translates the program, by registered name (<c>[target] backend</c>):
     /// <c>"llvm"</c> (the default, the LLVM emitter) or another registered backend such as Lapila.</summary>
     public string Backend { get; set; } = "llvm";

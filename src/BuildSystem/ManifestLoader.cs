@@ -196,7 +196,7 @@ public static class ManifestLoader
         ],
         ["target"] =
         [
-            "executable", "mode", "use-daemon", "incremental", "backend", "triple", "runner", "module_paths",
+            "executable", "mode", "use-daemon", "incremental", "hot-reload", "backend", "triple", "runner", "module_paths",
             "c_libraries", "library_paths", "library"
         ],
         ["debug"] =
@@ -536,6 +536,12 @@ public static class ManifestLoader
         if (table.TryGetValue(key: "incremental", value: out object? incremental))
         {
             target.Incremental = incremental is true;
+        }
+
+        // Hot reload: a debug-jit Mielia run keeps its JIT session and swaps in the routines of saved files.
+        if (table.TryGetValue(key: "hot-reload", value: out object? hotReload))
+        {
+            target.HotReload = hotReload is true;
         }
 
         if (table.TryGetValue(key: "backend", value: out object? backend) &&

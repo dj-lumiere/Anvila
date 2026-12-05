@@ -25,7 +25,7 @@ namespace Builder.Execution;
 /// (Proven end-to-end first by tests/Perf/OrcJitSpike.cs, incl. ig_* runtime-symbol resolution.)
 /// </summary>
 #pragma warning disable S6640 // unsafe is required for LLVM ORC function-pointer interop (delegate* unmanaged[Cdecl])
-internal static unsafe class OrcJitExecutor
+internal static unsafe partial class OrcJitExecutor
 {
     private static readonly object InitLock = new();
     private static bool _initialized;

@@ -358,6 +358,12 @@ internal partial class Program
         // A sanitized program is built by the local build too: the JIT and the daemon do not instrument.
         bool dumpIr = DiagnosticFlags.DumpIr || DiagnosticFlags.Sanitize != null;
 
+        // Hot reload keeps its JIT session open while the program runs, so it never takes the paths below.
+        if (resolved.HotReload && !dumpIr)
+        {
+            return CompileDaemon.RunHotReload(resolved: resolved);
+        }
+
         // ORC-JIT dev-loop path (REVARE_JIT=1): JIT the module in-process — no opt/clang/link,
         // no exe, no spawn. IR comes warm from the daemon when it's up, else a local cold compile.
         if (!dumpIr && CompileDaemon.TryClientJitRun(resolved: resolved, exitCode: out int jrc))
@@ -614,6 +620,9 @@ internal partial class Program
         /// <summary>Use the ORC-JIT dev-loop path for run (manifest <c>mode = "debug-jit"</c>).</summary>
         public bool Jit { get; init; }
 
+        /// <summary>Keep the JIT session open and swap in saved routines (manifest <c>[target] hot-reload</c>).</summary>
+        public bool HotReload { get; init; }
+
         /// <summary>The backend that translates the program (manifest <c>[target] backend</c>).</summary>
         public string Backend { get; init; } = BuilderBackends.DefaultName;
 
@@ -846,6 +855,7 @@ internal partial class Program
                 UseDaemon = target.UseDaemon && !DaemonDisabledByEnv() && !TargetConfig.Build.IsWasi,
                 Jit = ModeUsesJit(mode: target.Mode) && !TargetConfig.Build.IsWasi,
                 Incremental = target.Incremental && residentBase && !TargetConfig.Build.IsWasi,
+                HotReload = target.HotReload && ModeUsesJit(mode: target.Mode) && !TargetConfig.Build.IsWasi,
                 Backend = target.Backend,
                 Runner = target.Runner
             };
@@ -943,6 +953,7 @@ internal partial class Program
                 UseDaemon = target.UseDaemon && !DaemonDisabledByEnv() && !TargetConfig.Build.IsWasi,
                 Jit = ModeUsesJit(mode: target.Mode) && !TargetConfig.Build.IsWasi,
                 Incremental = target.Incremental && residentBase && !TargetConfig.Build.IsWasi,
+                HotReload = target.HotReload && ModeUsesJit(mode: target.Mode) && !TargetConfig.Build.IsWasi,
                 Backend = target.Backend,
                 Runner = target.Runner
             };
