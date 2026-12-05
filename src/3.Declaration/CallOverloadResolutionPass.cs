@@ -954,6 +954,30 @@ internal sealed class CallOverloadResolutionPass
     /// Resolves and classifies a standalone (free-routine) call by overload-by-arg-types,
     /// falling back to a unique by-name lookup.
     /// </summary>
+    /// <summary>
+    /// <paramref name="lookup"/> over the argument types, and when it finds nothing and an argument is a value's token
+    /// (an element of a `for` over a list), over the types with each such token read as its value: analysis accepted
+    /// the token there, and TokenReadLoweringPass inserts the read.
+    /// </summary>
+    private static RoutineInfo? WithTokensRead(List<TypeSymbol> argTypes, Func<List<TypeSymbol>, RoutineInfo?> lookup)
+    {
+        return lookup(arg: argTypes) ??
+               (argTypes.Any(predicate: t => ValueOfToken(type: t) != null)
+                   ? lookup(arg: argTypes.Select(selector: t => ValueOfToken(type: t) ?? t).ToList())
+                   : null);
+    }
+
+    /// <summary>The value a value's token reads (<c>Modifying[S64]</c> reads an <c>S64</c>), or null for anything else,
+    /// an entity's token included.</summary>
+    private static TypeSymbol? ValueOfToken(TypeSymbol type)
+    {
+        return type is RecordTypeSymbol token &&
+               (token.GenericDefinition ?? token).BareName is RuntimeContract.Viewing or RuntimeContract.Modifying &&
+               token.TypeArguments is [{ } value] && value is not EntityTypeSymbol
+            ? value
+            : null;
+    }
+
     private void ClassifyStandaloneCall(CallExpression call, string name, List<TypeSymbol> argTypes,
         bool allArgTypesKnown)
     {
@@ -965,6 +989,7 @@ internal sealed class CallOverloadResolutionPass
         RoutineInfo? routine = allArgTypesKnown
             ? _registry.LookupRoutineOverload(baseName: name, argTypes: argTypes)
             : null;
+
 
         // The by-name fallback is ONLY for genuine FREE-ROUTINE calls in untyped-arg stdlib bodies where the
         // signature overload couldn't run (`decimalfixed_neg(a: you)`). It must NEVER rescue a call whose name
@@ -996,8 +1021,8 @@ internal sealed class CallOverloadResolutionPass
                 // Resolve the creator BY SIGNATURE (arg types), never name-only — a name-only `LookupCreator`
                 // could hand back a wrong-arity creator (e.g. the 0-arg `BitList()`), reintroducing the
                 // self-recursion this guard prevents.
-                if (_registry.LookupCreatorOverload(type: ctorType, argTypes: argTypes) is
-                    { } ctorCreate)
+                if (WithTokensRead(argTypes: argTypes, lookup: types =>
+                        _registry.LookupCreatorOverload(type: ctorType, argTypes: types)) is { } ctorCreate)
                 {
                     call.ResolvedRoutine = ctorCreate;
                 }
@@ -1008,7 +1033,8 @@ internal sealed class CallOverloadResolutionPass
             if (call.ResolvedRoutine == null && allArgTypesKnown &&
                 (call.ConstructedType ?? _registry.LookupType(name: name)) is
                 { IsGenericDefinition: false } ownGenericOwner &&
-                _registry.ResolveCreatorWithOwnTypeParameters(type: ownGenericOwner, argTypes: argTypes) is
+                WithTokensRead(argTypes: argTypes, lookup: types =>
+                    _registry.ResolveCreatorWithOwnTypeParameters(type: ownGenericOwner, argTypes: types)) is
                     { } ownGenericCreator)
             {
                 call.ConstructedType ??= ownGenericOwner;

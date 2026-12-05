@@ -265,11 +265,17 @@ internal sealed class TokenReadLoweringPass(PostprocessingContext ctx) : AstRewr
         }
 
         // A call through a routine value (`me.transform(item)`) has no routine of its own: its parameters are
-        // the routine type's.
+        // the routine type's. A memberwise construction (`Look(axis, sign)`) has none either: its arguments fill the
+        // member variables.
         if (call.ResolvedRoutine is not { } routine)
         {
-            return call.Callee.ResolvedType is RoutineTypeSymbol routineType
-                ? ReadRoutineValueArguments(call: call, routineType: routineType)
+            if (call.Callee.ResolvedType is RoutineTypeSymbol routineType)
+            {
+                return ReadRoutineValueArguments(call: call, routineType: routineType);
+            }
+
+            return call.ConstructedType is RecordTypeSymbol or EntityTypeSymbol
+                ? ReadMemberwiseArguments(call: call, constructed: call.ConstructedType)
                 : visited;
         }
 
@@ -327,6 +333,48 @@ internal sealed class TokenReadLoweringPass(PostprocessingContext ctx) : AstRewr
         return changed
             ? call with { Arguments = arguments }
             : visited;
+    }
+
+    /// <summary>The arguments of a memberwise construction, each read through its token unless its member variable is
+    /// itself a token or of a type parameter. A labeled argument fills the member of its name, an unlabeled one the
+    /// member in its place.</summary>
+    private Expression ReadMemberwiseArguments(CallExpression call, TypeSymbol constructed)
+    {
+        List<MemberVariableInfo> fields = constructed switch
+        {
+            RecordTypeSymbol record => record.MemberVariables,
+            EntityTypeSymbol entity => entity.MemberVariables,
+            _ => []
+        };
+        bool changed = false;
+        var arguments = new List<Expression>(capacity: call.Arguments.Count);
+        for (int i = 0; i < call.Arguments.Count; i++)
+        {
+            Expression arg = call.Arguments[index: i];
+            MemberVariableInfo? field = arg is NamedArgumentExpression named
+                ? fields.FirstOrDefault(predicate: f => f.Name == named.Name)
+                : i < fields.Count
+                    ? fields[index: i]
+                    : null;
+            Expression value = arg is NamedArgumentExpression n ? n.Value : arg;
+            Expression read = field?.Type is null or GenericParameterTypeSymbol
+                ? value
+                : ReadAs(expr: value, target: field.Type);
+            if (ReferenceEquals(objA: read, objB: value))
+            {
+                arguments.Add(item: arg);
+                continue;
+            }
+
+            changed = true;
+            arguments.Add(item: arg is NamedArgumentExpression wrapper
+                ? wrapper with { Value = read, ResolvedType = read.ResolvedType }
+                : read);
+        }
+
+        return changed
+            ? call with { Arguments = arguments }
+            : call;
     }
 
     /// <summary><c>token.access()</c> (or <c>token.control()</c> for a change through a <c>Modifying</c>): the entity a

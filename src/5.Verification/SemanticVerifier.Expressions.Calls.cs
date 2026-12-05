@@ -1766,6 +1766,15 @@ public sealed partial class SemanticVerifier
         RoutineInfo? creator = _registry.LookupCreatorOverload(type: callableType,
             argTypes: creatorArgTypes);
 
+        // A value's token passed where the value is wanted (an element of a `for` over a list) reads the value, as an
+        // argument to a routine does (TokenReadLoweringPass inserts the read). A creator that takes the token itself
+        // matched above.
+        if (creator == null && creatorArgTypes.Any(predicate: t => ValueTokenTarget(type: t) != null))
+        {
+            creator = _registry.LookupCreatorOverload(type: callableType,
+                argTypes: creatorArgTypes.Select(selector: t => ValueTokenTarget(type: t) ?? t).ToList());
+        }
+
         // A creator on a generic DEFINITION (e.g. `Retained[T].create(from: T)`) cannot be
         // arg-matched: a concrete arg (`Node`) never "matches" the unbound param `T`, so the
         // overload matcher returns null. Fall back to the def's creator selected by arity — the
