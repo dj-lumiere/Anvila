@@ -207,41 +207,32 @@ public sealed partial class SemanticVerifier
     /// at a <c>break</c>, <c>return</c> or <c>throw</c>, which <c>loop</c> says. <c>until true</c> never runs its body,
     /// which an editor shows faded. A named Bool, even a preset, is a condition like any other.
     /// </summary>
-    internal void NoteLiteralLoopCondition(WhileStatement whileStmt)
+    internal void NoteLiteralLoopCondition(WrittenLiteralUntil written)
     {
-        if (whileStmt is not { IsUntil: true, Condition: UnaryExpression { Operator: UnaryOperator.Not } negated } ||
-            negated.Operand is not LiteralExpression { Value: bool literal } written)
-        {
-            return;
-        }
-
-        if (!literal)
+        if (!written.Literal)
         {
             // The fix writes `loop` over `until false`, which keeps its carried values and `then` as they are.
-            SourceLocation end = written.Location;
-            SuggestedFix? fix = end.Line == whileStmt.Location.Line
+            SourceLocation end = written.LiteralLocation;
+            SuggestedFix? fix = end.Line == written.Location.Line
                 ? new SuggestedFix(Title: "Write 'loop'",
                     Edits:
                     [
-                        new TextEdit(StartLine: whileStmt.Location.Line, StartColumn: whileStmt.Location.Column,
+                        new TextEdit(StartLine: written.Location.Line, StartColumn: written.Location.Column,
                             EndLine: end.Line, EndColumn: end.Column + 5, NewText: "loop")
                     ])
                 : null;
             ReportNotice(code: SemanticWarningCode.EndlessUntil,
                 message: "`until false` never ends by itself: it runs until a `break`, `return` or `throw`. Write `loop` " +
                          "for a loop like that.",
-                location: whileStmt.Location,
+                location: written.Location,
                 fix: fix);
             return;
         }
 
-        Statement body = whileStmt.Body is BlockStatement { Statements.Count: > 0 } block
-            ? block.Statements[index: 0]
-            : whileStmt.Body;
         ReportNotice(code: SemanticWarningCode.UnreachableLoopBody,
             message: "This code never runs: `until true` stops before the first round.",
-            location: body.Location,
-            endLine: LastLine(statement: whileStmt.Body),
+            location: written.BodyStart,
+            endLine: written.BodyEndLine,
             neverRuns: true);
     }
 

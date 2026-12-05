@@ -283,12 +283,20 @@ internal sealed class ControlFlowLoweringPass(DesugaringContext ctx)
     {
         SourceLocation loc = whileStmt.Location;
         Statement loweredBody = LowerStatement(stmt: whileStmt.Body);
-        // A literal condition is kept for analysis, which notes what such a loop means.
-        WhileStatement? literal = whileStmt.Condition is LiteralExpression { Value: bool } or UnaryExpression
+        // Where an `until true` or `until false` was written is kept for analysis, which notes what such a loop means.
+        // Only the places: the body as written is not lowered and must not stay in the tree.
+        WrittenLiteralUntil? literal = whileStmt is
         {
-            Operator: UnaryOperator.Not, Operand: LiteralExpression { Value: bool }
+            IsUntil: true,
+            Condition: UnaryExpression { Operator: UnaryOperator.Not, Operand: LiteralExpression { Value: bool value } writtenLiteral }
         }
-            ? whileStmt
+            ? new WrittenLiteralUntil(Literal: value,
+                Location: whileStmt.Location,
+                LiteralLocation: writtenLiteral.Location,
+                BodyStart: whileStmt.Body is BlockStatement { Statements.Count: > 0 } firstBlock
+                    ? firstBlock.Statements[index: 0].Location
+                    : whileStmt.Body.Location,
+                BodyEndLine: Builder.Verification.SemanticVerifier.LastLine(statement: whileStmt.Body))
             : null;
 
         // `until false` needs no guard: it ends only at a `break`, which is also what lets the analysis see that a

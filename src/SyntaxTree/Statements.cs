@@ -474,6 +474,19 @@ public record IfStatement(
 /// <c>then</c>, and nowhere after the loop.</summary>
 public record CarriedValue(string Name, TypeExpression Type, Expression Init, SourceLocation Location);
 
+/// <summary>The places of an <c>until true</c> or <c>until false</c> as written, kept on the loop it is lowered to.</summary>
+/// <param name="Literal">The written condition: true for <c>until true</c>.</param>
+/// <param name="Location">Where the loop starts.</param>
+/// <param name="LiteralLocation">Where the literal is.</param>
+/// <param name="BodyStart">Where the body's first statement starts.</param>
+/// <param name="BodyEndLine">The body's last line.</param>
+public sealed record WrittenLiteralUntil(
+    bool Literal,
+    SourceLocation Location,
+    SourceLocation LiteralLocation,
+    SourceLocation BodyStart,
+    int BodyEndLine);
+
 public record WhileStatement(
     Expression Condition,
     Statement Body,
@@ -528,9 +541,10 @@ public record LoopStatement(Statement Body, SourceLocation Location)
     /// before analysis, like the <c>then</c> block.</summary>
     public List<CarriedValue>? With { get; init; }
 
-    /// <summary>The <c>until</c> loop with a literal condition this loop was lowered from, so analysis
-    /// can say what such a loop means (it never ends by itself, or never runs its body), or null.</summary>
-    public WhileStatement? WrittenWhile { get; init; }
+    /// <summary>Where the <c>until</c> loop with a literal condition this loop was lowered from was written, so analysis
+    /// can say what such a loop means (it never ends by itself, or never runs its body), or null. Only the places are
+    /// kept: the loop's body as written is not lowered, so it must not stay in the tree.</summary>
+    public WrittenLiteralUntil? WrittenWhile { get; init; }
 
     /// <summary>Accepts a visitor for AST traversal and transformation</summary>
     public override T Accept<T>(ISyntaxTreeVisitor<T> visitor)

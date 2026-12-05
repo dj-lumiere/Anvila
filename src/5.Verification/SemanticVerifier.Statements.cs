@@ -809,7 +809,7 @@ public sealed partial class SemanticVerifier
             {
                 if (loopStmt.WrittenWhile is { } written)
                 {
-                    NoteLiteralLoopCondition(whileStmt: written);
+                    NoteLiteralLoopCondition(written: written);
                 }
 
                 var deadBeforeLoop = new HashSet<string>(collection: _deadrefVariables);
