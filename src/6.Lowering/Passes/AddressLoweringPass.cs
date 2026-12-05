@@ -78,7 +78,9 @@ internal sealed class AddressLoweringPass(TypeRegistry registry) : AstRewriter
                     ResolvedType = pointee
                 };
 
-            case "get_address" when receiver is RecordTypeSymbol { BackendType: null } record:
+            // A record kept as a value of several parts (member variables, or an LLVM array such as `Items[T, COUNT]`)
+            // gives the address of its storage. Reinterpreting its value would give the address of a copy.
+            case "get_address" when receiver is RecordTypeSymbol record && IsStoredAggregate(record: record):
                 return new BackendCastExpression(
                     Value: AddressOf(storage: member.Object, type: record, location: call.Location),
                     Location: call.Location)
@@ -89,6 +91,14 @@ internal sealed class AddressLoweringPass(TypeRegistry registry) : AstRewriter
             default:
                 return visited;
         }
+    }
+
+    /// <summary>Whether <paramref name="record"/> is kept as a value of several parts: member variables, or an LLVM
+    /// array or struct written as its backend type.</summary>
+    private static bool IsStoredAggregate(RecordTypeSymbol record)
+    {
+        return record.BackendType is null || record.BackendType.StartsWith(value: '[') ||
+               record.BackendType.StartsWith(value: '{');
     }
 
     /// <summary>The address of <paramref name="storage"/>, typed <c>Hijacked[T]</c> of its type.</summary>
