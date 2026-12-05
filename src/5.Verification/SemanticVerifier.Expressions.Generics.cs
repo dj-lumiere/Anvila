@@ -1145,59 +1145,91 @@ public sealed partial class SemanticVerifier
         // parameters of a written creator called by exactly these names (`List[Text](count: 2, fill_value:
         // "ab")` takes an `Int` count even though the list's `count` field is a `U64`), else the fields
         // of a field-init.
+        TypeSymbol?[]? creatorArgTypes = BuildCreatorArgumentTypes(generic: generic, resolvedType: resolvedType);
         Dictionary<string, TypeSymbol>? fieldTypeByName =
-            BuildCreatorParameterTypeMap(generic: generic, resolvedType: resolvedType) ??
-            BuildFieldTypeMap(resolvedType: resolvedType);
-        List<TypeSymbol> argTypes =
-            AnalyzeGenericConstructorArgs(generic: generic, fieldTypeByName: fieldTypeByName);
+            creatorArgTypes == null ? BuildFieldTypeMap(resolvedType: resolvedType) : null;
+        List<TypeSymbol> argTypes = AnalyzeGenericConstructorArgs(generic: generic,
+            fieldTypeByName: fieldTypeByName, creatorArgTypes: creatorArgTypes);
         return ResolveGenericConstructorResult(generic: generic,
             resolvedType: resolvedType,
             argTypes: argTypes);
     }
 
     /// <summary>
-    /// The parameter types of the written creators of <paramref name="resolvedType"/> whose parameter names are
-    /// exactly the call's argument names, by name. Null when the arguments are not all named, no written creator
-    /// takes those names, or the creators that do disagree on a parameter's type.
+    /// The type each argument of the call lands in, by argument index, taken from the written creators of
+    /// <paramref name="resolvedType"/> that the arguments can fill: an unlabeled argument fills the parameter in its
+    /// place, a labeled one the parameter of its name. A parameter typed by the type's own parameter (`fill_value: T`)
+    /// is seen with the type's arguments plugged in. Null when no written creator fits, or the creators that do
+    /// disagree on an argument's type (that argument then has no entry).
     /// </summary>
-    private Dictionary<string, TypeSymbol>? BuildCreatorParameterTypeMap(
+    private TypeSymbol?[]? BuildCreatorArgumentTypes(
         GenericMemberRoutineCallExpression generic, TypeSymbol resolvedType)
     {
-        if (generic.Arguments.Count == 0 ||
-            !generic.Arguments.All(predicate: a => a is NamedArgumentExpression))
+        int count = generic.Arguments.Count;
+        if (count == 0)
         {
             return null;
         }
 
-        var names = generic.Arguments.Cast<NamedArgumentExpression>()
-                           .Select(selector: a => a.Name)
-                           .ToHashSet(comparer: StringComparer.Ordinal);
         var candidates = new List<RoutineInfo>();
         _registry.CollectCreatorCandidates(type: resolvedType, candidates: candidates);
         candidates.AddRange(collection: _registry.GetMemberRoutinesForType(type: resolvedType)
                                                  .Where(predicate: m => m.IsCreator));
-        Dictionary<string, TypeSymbol>? map = null;
-        foreach (RoutineInfo creator in candidates.Where(predicate: m =>
-                     !m.IsSynthesized && m.Parameters.Count == names.Count &&
-                     m.Parameters.All(predicate: p => names.Contains(item: p.Name))))
+        TypeSymbol?[]? result = null;
+        bool[] conflicted = new bool[count];
+        foreach (RoutineInfo creator in candidates.Where(predicate: m => !m.IsSynthesized && m.Parameters.Count == count))
         {
-            map ??= new Dictionary<string, TypeSymbol>(comparer: StringComparer.Ordinal);
-            foreach (ParamInfo parameter in creator.Parameters)
+            var filled = new HashSet<string>(comparer: StringComparer.Ordinal);
+            var types = new TypeSymbol[count];
+            bool fits = true;
+            for (int i = 0; i < count && fits; i++)
             {
-                TypeSymbol type = resolvedType is { IsGenericResolution: true, TypeArguments: not null }
-                    ? SubstituteTypeParameters(type: parameter.Type, genericType: resolvedType)
-                    : parameter.Type;
-                if (map.TryGetValue(key: parameter.Name, value: out TypeSymbol? seen) &&
-                    seen.FullName != type.FullName)
+                ParamInfo? parameter = generic.Arguments[index: i] is NamedArgumentExpression named
+                    ? creator.Parameters.FirstOrDefault(predicate: p => p.Name == named.Name)
+                    : creator.Parameters[index: i];
+                if (parameter == null || !filled.Add(item: parameter.Name))
                 {
-                    return null;
+                    fits = false;
+                    break;
                 }
 
-                map[key: parameter.Name] = type;
+                types[i] = resolvedType is { IsGenericResolution: true, TypeArguments: not null }
+                    ? SubstituteTypeParameters(type: parameter.Type, genericType: resolvedType)
+                    : parameter.Type;
+            }
+
+            if (!fits)
+            {
+                continue;
+            }
+
+            if (result == null)
+            {
+                result = types;
+                continue;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                if (result[i] is { } seen && seen.FullName != types[i].FullName)
+                {
+                    conflicted[i] = true;
+                }
             }
         }
 
-        return map;
+        if (result != null)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (conflicted[i])
+                {
+                    result[i] = null;
+                }
+            }
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -1238,12 +1270,13 @@ public sealed partial class SemanticVerifier
     /// </summary>
     private List<TypeSymbol> AnalyzeGenericConstructorArgs(
         GenericMemberRoutineCallExpression generic,
-        Dictionary<string, TypeSymbol>? fieldTypeByName)
+        Dictionary<string, TypeSymbol>? fieldTypeByName, TypeSymbol?[]? creatorArgTypes)
     {
         var argTypes = new List<TypeSymbol>(capacity: generic.Arguments.Count);
-        foreach (Expression arg in generic.Arguments)
+        for (int index = 0; index < generic.Arguments.Count; index++)
         {
-            TypeSymbol? expectedArgType = null;
+            Expression arg = generic.Arguments[index: index];
+            TypeSymbol? expectedArgType = creatorArgTypes?[index];
             if (fieldTypeByName != null && arg is NamedArgumentExpression named &&
                 fieldTypeByName.TryGetValue(key: named.Name, value: out TypeSymbol? ft))
             {
