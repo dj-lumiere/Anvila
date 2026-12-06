@@ -515,9 +515,10 @@ internal sealed class LapilaWriter
         name = UniqueName(wanted: "c_" + Sanitize(text: symbol));
         _externNames[key: symbol] = name;
         string parameters = string.Join(separator: ", ",
-            // A C parameter's name is only a label, and Lapila reserves `me` for a receiver.
+            // A C parameter's name is only a label, and Lapila reserves `me` for a receiver. A record reference is
+            // C's pointer to the struct (IsByReference), and the call hands over the record's place.
             values: routine.Parameters.Select(selector: p =>
-                $"{(p.Name == "me" ? "me_" : ValueName(name: p.Name))}: {TypeText(type: p.Type)}"));
+                $"{(p.Name == "me" ? "me_" : ValueName(name: p.Name))}: {(p.IsByReference ? "@" : "")}{TypeText(type: p.Type)}"));
         _externs.Append(value: $"@external(\"c\")\n@symbol(\"{symbol}\")\n" +
                                $"routine {name}({parameters}) -> {TypeText(type: routine.ReturnType)}\n\n");
         return name;
