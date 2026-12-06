@@ -345,6 +345,14 @@ internal static unsafe partial class OrcJitExecutor
     {
         LLVMOrcOpaqueJITDylib* dylib = LLVM.OrcLLJITGetMainJITDylib(J: jit);
         sbyte prefix = LLVM.OrcLLJITGetGlobalPrefix(J: jit);
+        // The C runtime first, on Windows: the runtime library allocates through the Universal CRT, and a process that
+        // also has msvcrt.dll loaded (a GPU driver, ole32 through SDL) could resolve `free` there, which then frees
+        // memory of another heap (a crash in RtlFreeHeap). Generators are asked in the order they were added.
+        if (OperatingSystem.IsWindows())
+        {
+            AddPathGenerator(dylib: dylib, prefix: prefix, path: "ucrtbase.dll", required: false);
+        }
+
         LLVMOrcOpaqueDefinitionGenerator* gen;
         CheckErr(err: LLVM.OrcCreateDynamicLibrarySearchGeneratorForProcess(Result: &gen,
                 GlobalPrefx: prefix,
