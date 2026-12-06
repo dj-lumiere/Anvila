@@ -47,7 +47,8 @@ internal static unsafe class OrcCoffConstantPools
         0xC7, 0xA1, 0xBA, 0xD1, 0xEE, 0xBA, 0xA9, 0x4B, 0xAF, 0x20, 0xFA, 0xF6, 0x6A, 0xA4, 0xDC, 0xB8
     ];
 
-    /// <summary>Has every object the JIT compiles go through <see cref="Localize"/> before it is linked.</summary>
+    /// <summary>Has every object the JIT compiles go through <see cref="Localize"/> and
+    /// <see cref="OrcCoffEmptySections.Grow"/> before it is linked.</summary>
     internal static void InstallOn(LLVMOrcOpaqueLLJIT* jit)
     {
         delegate* unmanaged[Cdecl]<void*, LLVMOpaqueMemoryBuffer**, LLVMOpaqueError*> transform = &Transform;
@@ -62,13 +63,16 @@ internal static unsafe class OrcCoffConstantPools
         LLVMOpaqueMemoryBuffer* original = *objInOut;
         var bytes = new ReadOnlySpan<byte>(pointer: LLVM.GetBufferStart(MemBuf: original),
             length: checked((int)LLVM.GetBufferSize(MemBuf: original)));
-        if (!HasPoolSymbolsToLocalize(obj: bytes))
+        bool pools = HasPoolSymbolsToLocalize(obj: bytes);
+        bool empty = OrcCoffEmptySections.HasEmptySections(obj: bytes);
+        if (!pools && !empty)
         {
             return null;
         }
 
         byte[] copy = bytes.ToArray();
         Localize(obj: copy);
+        OrcCoffEmptySections.Grow(obj: copy);
         byte[] name = "anv_jit_obj\0"u8.ToArray();
         fixed (byte* copyPointer = copy)
         fixed (byte* namePointer = name)

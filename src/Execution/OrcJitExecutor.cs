@@ -692,6 +692,13 @@ internal static unsafe partial class OrcJitExecutor
             OrcCoffConstantPools.Localize(obj: obj);
         }
 
+        // A symbol in an empty section would resolve to address 0 (see OrcCoffEmptySections). Every object, also
+        // Ingrid's, whose constant pools were made local when it was compiled.
+        if (OperatingSystem.IsWindows())
+        {
+            OrcCoffEmptySections.Grow(obj: obj);
+        }
+
         byte[] nm = Encoding.ASCII.GetBytes(s: $"anv_{what}_obj\0");
         LLVMOpaqueMemoryBuffer* buf;
         fixed (byte* objp = obj)
