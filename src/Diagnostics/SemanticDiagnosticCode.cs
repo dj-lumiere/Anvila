@@ -505,6 +505,10 @@ public enum SemanticDiagnosticCode
     /// somewhere in the program: another thread may change it while this one reads it.</summary>
     GlobalChangedAcrossThreads = 448,
 
+    /// <summary>A routine of the program has the name and parameter types of a routine that the standard library shows
+    /// to every file without an import, so a call could mean either one.</summary>
+    RoutineSameAsStandard = 449,
+
     /// <summary>Record member variable has a type that is not a value type (entities, wrappers, tokens cannot be stored in records).</summary>
     RecordContainsNonValueType = 412,
 

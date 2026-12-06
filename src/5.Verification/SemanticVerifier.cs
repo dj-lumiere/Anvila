@@ -2943,6 +2943,8 @@ public sealed partial class SemanticVerifier
                 location: second.Location!);
         }
 
+        ReportRoutinesSameAsStandard(files: files);
+
         // Reject self-containing value records (incl. cross-file mutual recursion) BEFORE conformance
         // analysis, which computes LlvmType/SizeBytes and would otherwise stack-overflow on the cycle.
         // Bail out entirely on a cycle — every downstream phase computes layout and would crash.

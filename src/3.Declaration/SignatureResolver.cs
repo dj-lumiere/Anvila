@@ -425,6 +425,14 @@ internal sealed class SignatureResolver
         // A user-written routine is allowed to shadow a synthesized (builder-generated) one.
         RoutineInfo? existingByKey =
             _sa._registry.LookupRoutine(fullName: finalRoutine.RegistryKey);
+        if (existingByKey is { IsSynthesized: false } && finalRoutine.OwnerType == null &&
+            !_sa._registry.IsStandardLibraryFile(filePath: routine.Location.FileName) &&
+            _sa.IsStandardRoutineSeenEverywhere(routine: existingByKey))
+        {
+            _sa.ReportSameAsStandard(routine: finalRoutine, standard: existingByKey, location: routine.Location);
+            return;
+        }
+
         if (existingByKey is { IsSynthesized: false })
         {
             _sa.ReportError(code: SemanticDiagnosticCode.DuplicateRoutineDefinition,
