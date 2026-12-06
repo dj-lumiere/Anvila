@@ -355,7 +355,11 @@ internal static unsafe partial class OrcJitExecutor
 
     /// <summary>Adds a declaration named <paramref name="name"/> with <paramref name="fn"/>'s type, attributes and
     /// calling convention, and points every use of <paramref name="fn"/> at it.</summary>
+    /// <param name="mod">The module both are in.</param>
+    /// <param name="fn">The routine whose uses move to the declaration.</param>
+    /// <param name="name">The declaration's name.</param>
     /// <param name="deleteOld">Whether <paramref name="fn"/> goes (it is renamed first so the name is free).</param>
+    /// <returns>The declaration.</returns>
     private static LLVMOpaqueValue* ReplaceWithDeclaration(LLVMOpaqueModule* mod, LLVMOpaqueValue* fn, string name,
         bool deleteOld)
     {

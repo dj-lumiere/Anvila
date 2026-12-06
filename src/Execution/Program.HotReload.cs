@@ -78,6 +78,10 @@ internal partial class Program
         }
 
         /// <summary>Waits for saved source files and applies each new build. Runs until the program ends.</summary>
+        /// <param name="resolved">The run's settings from config.toml.</param>
+        /// <param name="entryFull">The entry file's full path.</param>
+        /// <param name="root">The project folder, which is watched.</param>
+        /// <param name="warm">The warm standard library each build starts from.</param>
         /// <param name="watching">Set once the files are watched.</param>
         /// <param name="sessionReady">Set once the program's session is open.</param>
         private static void WatchAndReload(ResolvedEntry resolved, string entryFull, string root, WarmProviders warm,
@@ -108,8 +112,10 @@ internal partial class Program
             files.Error += (_, e) => Console.Error.WriteLine(
                 value: $"[hot reload] watching the files stopped working: {e.GetException().Message}");
             files.EnableRaisingEvents = true;
+            // Taken before the first build reads the files: a file saved after this is built again once the program
+            // runs.
+            string builtSources = SourcesFingerprint(root: root);
             watching.Set();
-            // A file saved while the first build ran is built again once the program runs.
             sessionReady.WaitOne();
 
             while (true)
@@ -120,6 +126,15 @@ internal partial class Program
                     Thread.Sleep(millisecondsTimeout: HotReloadSettleMs / 3);
                 }
 
+                // One save can raise several events, some after the build began (Windows does): a build of the same
+                // text is skipped.
+                string sources = SourcesFingerprint(root: root);
+                if (sources == builtSources)
+                {
+                    continue;
+                }
+
+                builtSources = sources;
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 Console.Error.WriteLine(value: "[hot reload] building");
                 int rc;
@@ -158,6 +173,33 @@ internal partial class Program
                     ? $"[hot reload] {replaced} routines replaced (build {built} ms, swap {clock.ElapsedMilliseconds - built} ms)"
                     : $"[hot reload] not applied: {refused}");
             }
+        }
+
+        /// <summary>A hash of every <c>.mie</c> and <c>.rvr</c> file under the project folder, with their paths. A file
+        /// that cannot be read yet (an editor still writing it) makes the hash differ, so the next event builds.</summary>
+        private static string SourcesFingerprint(string root)
+        {
+            using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(
+                hashAlgorithm: System.Security.Cryptography.HashAlgorithmName.SHA256);
+            IEnumerable<string> files = Directory.EnumerateFiles(path: root, searchPattern: "*", searchOption: SearchOption.AllDirectories)
+                .Where(predicate: f => Path.GetExtension(path: f) is var e &&
+                                       (e.Equals(value: SourceExtensions.Mielia, comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                                        e.Equals(value: SourceExtensions.Revare, comparisonType: StringComparison.OrdinalIgnoreCase)))
+                .Order(comparer: StringComparer.Ordinal);
+            foreach (string file in files)
+            {
+                hash.AppendData(data: System.Text.Encoding.UTF8.GetBytes(s: file));
+                try
+                {
+                    hash.AppendData(data: File.ReadAllBytes(path: file));
+                }
+                catch (IOException)
+                {
+                    hash.AppendData(data: Guid.NewGuid().ToByteArray());
+                }
+            }
+
+            return Convert.ToHexString(inArray: hash.GetHashAndReset());
         }
 
         /// <summary>The file a C library is loaded from: <c>NAME.dll</c> on Windows, <c>libNAME.so</c> elsewhere.</summary>
