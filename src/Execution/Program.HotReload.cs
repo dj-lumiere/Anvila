@@ -14,8 +14,9 @@ internal partial class Program
         /// Runs a Mielia program in a JIT session that stays open (<c>[target] hot-reload = true</c> with
         /// <c>mode = "debug-jit"</c>). While it runs, every save of a <c>.mie</c> or <c>.rvr</c> file under the project
         /// folder builds the program again and puts the new routines in place of the running ones (see
-        /// <see cref="OrcJitExecutor.ApplyHotReload"/>). A build that fails, or a change the running values cannot
-        /// follow, is reported and the program keeps the code it has.
+        /// <see cref="OrcJitExecutor.ApplyHotReload"/>), and the live entities of a project entity whose member variables
+        /// changed move to the new ones. A build that fails, or a change the running values cannot follow, is reported
+        /// and the program keeps the code it has.
         /// </summary>
         /// <returns>The program's exit code.</returns>
         internal static int RunHotReload(ResolvedEntry resolved)
@@ -159,18 +160,21 @@ internal partial class Program
                 long built = clock.ElapsedMilliseconds;
                 string? refused;
                 int replaced;
+                int moved;
                 try
                 {
-                    refused = OrcJitExecutor.ApplyHotReload(llvmIr: ir, replaced: out replaced);
+                    refused = OrcJitExecutor.ApplyHotReload(llvmIr: ir, replaced: out replaced, moved: out moved);
                 }
                 catch (InvalidOperationException ex)
                 {
                     refused = ex.Message;
                     replaced = 0;
+                    moved = 0;
                 }
 
+                string entities = moved > 0 ? $", {moved} entities moved" : "";
                 Console.Error.WriteLine(value: refused == null
-                    ? $"[hot reload] {replaced} routines replaced (build {built} ms, swap {clock.ElapsedMilliseconds - built} ms)"
+                    ? $"[hot reload] {replaced} routines replaced{entities} (build {built} ms, swap {clock.ElapsedMilliseconds - built} ms)"
                     : $"[hot reload] not applied: {refused}");
             }
         }

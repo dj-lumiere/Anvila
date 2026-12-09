@@ -1,6 +1,8 @@
 using System.Text;
 using TypeModel.Symbols;
 using TypeModel.Types;
+using TypeModel.Enums;
+using Builder.Declaration;
 
 namespace Builder.LlvmEmit;
 
@@ -28,7 +30,54 @@ public partial class LlvmEmitter
             memberVariables: entity.MemberVariables,
             fieldTypeSelector: mv => GetLlvmType(type: mv.Type),
             emptyBody: "{ i8 }");
-        _typeDeclarationsEntity[key: typeName] = decl;
+        _typeDeclarationsEntity[key: typeName] = decl + HotReloadMembersLine(typeName: typeName, entity: entity);
+    }
+
+    /// <summary>
+    /// The comment line hot reload reads to carry live entities over a change of their member variables
+    /// (<c>OrcJitExecutor.Morph</c>): the file the entity is declared in, the bytes its creator takes from the type's
+    /// slot store, then for each member variable its name, its type, whether all zero bytes are a value of that type
+    /// (<c>z</c>) or not (<c>-</c>) and the type as the program writes it, separated by tabs.
+    /// </summary>
+    private static string HotReloadMembersLine(string typeName, EntityTypeSymbol entity)
+    {
+        var line = new StringBuilder();
+        int size = entity.HeapBlockSize(pointerSize: Builder.Targeting.TargetConfig.Build.PointerBytes);
+        line.Append(handler: $"; hot-reload entity {typeName}\t{entity.Location?.FileName ?? ""}\t{size}");
+        foreach (MemberVariableInfo member in entity.MemberVariables)
+        {
+            line.Append(handler: $"\t{member.Name}\t{member.Type.FullName}\t{(ZeroIsAValue(type: member.Type, depth: 0) ? "z" : "-")}" +
+                                 $"\t{Builder.Collection.TraceFrames.Shown(type: member.Type)}");
+        }
+
+        return line.AppendLine().ToString();
+    }
+
+    /// <summary>Whether all zero bytes are a value of <paramref name="type"/>: a number or another value the backend
+    /// keeps as one, <c>Text</c> (""), an optional (zero is none), flags (no flag set), a choice with a case of value 0,
+    /// or a record whose member variables all are. A handle to an entity is not: zero is no entity, not an empty one.</summary>
+    private static bool ZeroIsAValue(TypeSymbol type, int depth)
+    {
+        if (depth > 16)
+        {
+            return false;
+        }
+
+        return type switch
+        {
+            RecordTypeSymbol { CarrierKind: CarrierKind.Optional } => true,
+            RecordTypeSymbol { CarrierKind: CarrierKind.Check } => false,
+            FlagsTypeSymbol => true,
+            ChoiceTypeSymbol choice => choice.Cases.Any(predicate: c => c.ComputedValue == 0),
+            VariantTypeSymbol => false,
+            // Text keeps no list for an empty text: zero characters at no address is "".
+            RecordTypeSymbol { FullName: "System.Text" } => true,
+            RecordTypeSymbol record when TypeRegistry.GetRcWrapperBaseName(type: record) != null => false,
+            RecordTypeSymbol { BackendType: not null } => true,
+            RecordTypeSymbol { MemberVariables.Count: > 0 } record => record.MemberVariables.All(predicate: m =>
+                ZeroIsAValue(type: m.Type, depth: depth + 1)),
+            _ => false
+        };
     }
 
     /// <summary>

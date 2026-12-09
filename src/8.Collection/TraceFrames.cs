@@ -75,7 +75,7 @@ internal static class TraceFrames
 
     /// <summary>A type as a frame shows it where entities are shared: <c>Roamed[X]</c> as <c>X</c>, at any depth,
     /// and each type by its module and name alone.</summary>
-    private static string Shown(TypeModel.Types.TypeSymbol type)
+    internal static string Shown(TypeModel.Types.TypeSymbol type)
     {
         if (type is TypeModel.Types.RecordTypeSymbol { GenericDefinition.Name: "Roamed", TypeArguments: [var held] })
         {

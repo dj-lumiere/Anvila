@@ -16,7 +16,8 @@ namespace Builder.Execution;
 /// entities stay as they are), and a symbol the session lacks is added. A routine frame already running finishes on
 /// the code it started with, and every later call takes the new code.
 ///
-/// A reload that changes a type's layout or a routine's result type is refused with a message: the live values
+/// A reload that changes the member variables of a project entity moves its live entities (OrcJitExecutor.Morph.cs).
+/// One that changes any other type's layout or a routine's result type is refused with a message: the live values
 /// would not fit the new code.
 /// </summary>
 internal static unsafe partial class OrcJitExecutor
@@ -63,12 +64,31 @@ internal static unsafe partial class OrcJitExecutor
             }
         }
 
+        llvmIr += PollIr;
         foreach ((string name, string body) in NamedTypes(llvmIr: llvmIr))
         {
             HotTypes[key: name] = body;
         }
 
+        foreach ((string name, HotEntity entity) in ReadHotEntities(llvmIr: llvmIr))
+        {
+            HotEntities[key: name] = entity;
+        }
+
         LLVMOpaqueModule* mod = ParseModule(llvmIr: llvmIr, modName: "anv_hot0");
+        HashSet<string> project = ProjectRoutines(mod: mod);
+        HashSet<string> projectTypes = ProjectEntityTypes(entities: HotEntities);
+        Dictionary<string, FunctionScan> scan = ScanFunctions(llvmIr: llvmIr, types: projectTypes);
+        HashSet<string> layoutUsers = LayoutUsers(scan: scan, types: projectTypes, project: project);
+        if (StartRoutine(scan: scan, project: project) is { } start)
+        {
+            byte[] startName = Encoding.UTF8.GetBytes(s: start + "\0");
+            fixed (byte* p = startName)
+            {
+                _startUses = AddPolls(mod: mod, fn: LLVM.GetNamedFunction(M: mod, Name: (sbyte*)p), types: projectTypes);
+            }
+        }
+
         foreach (nint handle in DefinedFunctions(mod: mod))
         {
             var fn = (LLVMOpaqueValue*)handle;
@@ -78,7 +98,7 @@ internal static unsafe partial class OrcJitExecutor
                 continue;
             }
 
-            if (IsProjectRoutine(fn: fn, name: name))
+            if (project.Contains(item: name) || layoutUsers.Contains(item: name))
             {
                 HotSwappable[key: name] = TypeText(type: LLVM.GlobalGetValueType(Global: fn));
                 PutBehindSlot(mod: mod, fn: fn, name: name, version: 0);
@@ -119,8 +139,33 @@ internal static unsafe partial class OrcJitExecutor
         _hotJit = CreateLljit(builder: builder);
         _hotDylib = AddProcessSearchGenerator(jit: _hotJit);
         AddIngridLapila(jit: _hotJit, dylib: _hotDylib);
+        foreach ((string type, HotLayout layout) in Layouts(mod: mod, types: projectTypes))
+        {
+            HotLayouts[key: type] = layout;
+            HotStores[key: type] = StoreSymbol(irType: type);
+        }
+
+        ReadControllerLayout(mod: mod);
         CheckErr(err: LLVM.OrcLLJITAddLLVMIRModule(J: _hotJit, JD: _hotDylib, TSM: ToThreadSafeModule(mod: mod)),
             what: "AddLLVMIRModule(hot)");
+        ConnectPoll();
+    }
+
+    /// <summary>The routines of <paramref name="mod"/> written in a project source file.</summary>
+    private static HashSet<string> ProjectRoutines(LLVMOpaqueModule* mod)
+    {
+        var project = new HashSet<string>(comparer: StringComparer.Ordinal);
+        foreach (nint handle in DefinedFunctions(mod: mod))
+        {
+            var fn = (LLVMOpaqueValue*)handle;
+            string name = ValueName(value: fn);
+            if (LLVM.GetLinkage(Global: fn) != LLVMLinkage.LLVMPrivateLinkage && IsProjectRoutine(fn: fn, name: name))
+            {
+                project.Add(item: name);
+            }
+        }
+
+        return project;
     }
 
     /// <summary>Runs the program the session holds on this thread.</summary>
@@ -131,22 +176,29 @@ internal static unsafe partial class OrcJitExecutor
         return RunMain(jit: _hotJit, programName: programName, programArgs: []);
     }
 
-    /// <summary>Puts the routines of a new build of the program in place of the running ones.</summary>
+    /// <summary>Puts the routines of a new build of the program in place of the running ones. When the member variables
+    /// of project entities changed, the live entities move too, at <c>start()</c>'s next turn of a loop.</summary>
     /// <param name="llvmIr">The whole program, built again.</param>
     /// <param name="replaced">How many routines got a new body.</param>
+    /// <param name="moved">How many live entities moved to new member variables.</param>
     /// <returns>Null when it was applied, else why it was not.</returns>
-    public static string? ApplyHotReload(string llvmIr, out int replaced)
+    public static string? ApplyHotReload(string llvmIr, out int replaced, out int moved)
     {
         replaced = 0;
+        moved = 0;
+        Dictionary<string, HotEntity> nextEntities = ReadHotEntities(llvmIr: llvmIr);
         var newTypes = new List<(string Name, string Body)>();
+        var changed = new List<string>();
         foreach ((string name, string body) in NamedTypes(llvmIr: llvmIr))
         {
             if (HotTypes.TryGetValue(key: name, value: out string? old))
             {
-                if (old != body)
+                if (old != body || (HotEntities.TryGetValue(key: name, value: out HotEntity? before) &&
+                                    nextEntities.TryGetValue(key: name, value: out HotEntity? after) &&
+                                    !before.Members.SequenceEqual(second: after.Members)))
                 {
-                    return $"the member variables of {DisplayName(irName: name)} changed, and the values the program " +
-                           "already has keep the old ones. Restart the program to use it.";
+                    changed.Add(item: name);
+                    newTypes.Add(item: (name, body));
                 }
             }
             else
@@ -155,8 +207,19 @@ internal static unsafe partial class OrcJitExecutor
             }
         }
 
+        if (changed.Count > 0 && PlanMorphs(changed: changed, next: nextEntities, llvmIr: llvmIr) is { } refused)
+        {
+            return refused;
+        }
+
         int version = _hotVersion + 1;
         LLVMOpaqueModule* mod = ParseModule(llvmIr: llvmIr, modName: $"anv_hot{version}");
+        HashSet<string> project = ProjectRoutines(mod: mod);
+        HashSet<string> projectTypes = ProjectEntityTypes(entities: nextEntities);
+        Dictionary<string, FunctionScan> scan = ScanFunctions(llvmIr: llvmIr, types: projectTypes);
+        HashSet<string> layoutUsers = LayoutUsers(scan: scan, types: projectTypes, project: project);
+        HashSet<string> changedUsers = LayoutUsers(scan: scan, types: changed.ToHashSet(comparer: StringComparer.Ordinal),
+            project: project);
         var swaps = new List<string>();
         var newDefined = new List<string>();
         var newSwappable = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
@@ -169,18 +232,19 @@ internal static unsafe partial class OrcJitExecutor
                 continue;
             }
 
-            if (IsProjectRoutine(fn: fn, name: name))
+            bool fromProject = project.Contains(item: name);
+            if (HotSwappable.TryGetValue(key: name, value: out string? oldType))
             {
                 string type = TypeText(type: LLVM.GlobalGetValueType(Global: fn));
-                if (HotSwappable.TryGetValue(key: name, value: out string? oldType))
+                if (oldType != type)
                 {
-                    if (oldType != type)
-                    {
-                        LLVM.ContextDispose(C: LLVM.GetModuleContext(M: mod));
-                        return $"the result type of {DisplayName(irName: name)} changed, and the code already " +
-                               "running calls it the old way. Restart the program to use it.";
-                    }
+                    LLVM.ContextDispose(C: LLVM.GetModuleContext(M: mod));
+                    return $"the result type of {DisplayName(irName: name)} changed, and the code already " +
+                           "running calls it the old way. Restart the program to use it.";
+                }
 
+                if (fromProject || changedUsers.Contains(item: name))
+                {
                     SetValueName(value: fn, name: $"{name}.hr{version}");
                     LLVM.SetLinkage(Global: fn, Linkage: LLVMLinkage.LLVMExternalLinkage);
                     ReplaceWithDeclaration(mod: mod, fn: fn, name: name, deleteOld: false);
@@ -189,20 +253,38 @@ internal static unsafe partial class OrcJitExecutor
                 }
                 else
                 {
-                    newSwappable[key: name] = type;
-                    PutBehindSlot(mod: mod, fn: fn, name: name, version: version);
-                    newDefined.AddRange(collection: [name, $"{name}.hr{version}", name + ".hrslot"]);
+                    ReplaceWithDeclaration(mod: mod, fn: fn, name: name, deleteOld: true);
                 }
             }
             else if (HotDefined.Contains(item: name))
             {
+                if (changedUsers.Contains(item: name))
+                {
+                    LLVM.ContextDispose(C: LLVM.GetModuleContext(M: mod));
+                    return $"{DisplayName(irName: name)} uses the member variables of a changed entity and was not " +
+                           "built to be replaced. Restart the program to use it.";
+                }
+
                 ReplaceWithDeclaration(mod: mod, fn: fn, name: name, deleteOld: true);
+            }
+            else if (fromProject || layoutUsers.Contains(item: name))
+            {
+                newSwappable[key: name] = TypeText(type: LLVM.GlobalGetValueType(Global: fn));
+                PutBehindSlot(mod: mod, fn: fn, name: name, version: version);
+                newDefined.AddRange(collection: [name, $"{name}.hr{version}", name + ".hrslot"]);
             }
             else
             {
                 LLVM.SetLinkage(Global: fn, Linkage: LLVMLinkage.LLVMExternalLinkage);
                 newDefined.Add(item: name);
             }
+        }
+
+        // A changed type's new entities go to a store of their own: the old one keeps slots of the old size.
+        var newStores = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+        foreach (string type in changed)
+        {
+            newStores[key: type] = $"{StoreSymbol(irType: type)}.hr{version}";
         }
 
         var dropped = new List<nint>();
@@ -222,7 +304,14 @@ internal static unsafe partial class OrcJitExecutor
                 continue;
             }
 
-            if (HotDefined.Contains(item: name))
+            if (changed.FirstOrDefault(predicate: t => StoreSymbol(irType: t) == name) is { } storeType)
+            {
+                SetValueName(value: g, name: newStores[key: storeType]);
+                LLVM.SetLinkage(Global: g, Linkage: LLVMLinkage.LLVMExternalLinkage);
+                LLVM.SetComdat(V: g, C: null);
+                newDefined.Add(item: newStores[key: storeType]);
+            }
+            else if (HotDefined.Contains(item: name))
             {
                 // The running program's value stays: this module reads and writes the session's.
                 LLVM.SetInitializer(GlobalVar: g, ConstantVal: null);
@@ -245,10 +334,21 @@ internal static unsafe partial class OrcJitExecutor
             LLVM.DeleteGlobal(GlobalVar: (LLVMOpaqueValue*)g);
         }
 
+        foreach (string type in changed)
+        {
+            if (!newDefined.Contains(item: newStores[key: type]))
+            {
+                AddStore(mod: mod, name: newStores[key: type]);
+                newDefined.Add(item: newStores[key: type]);
+            }
+        }
+
+        Dictionary<string, HotLayout> newLayouts = Layouts(mod: mod, types: projectTypes);
         LLVMOrcOpaqueResourceTracker* tracker = LLVM.OrcJITDylibCreateResourceTracker(JD: _hotDylib);
         CheckErr(err: LLVM.OrcLLJITAddLLVMIRModuleWithRT(J: _hotJit, JD: tracker, TSM: ToThreadSafeModule(mod: mod)),
             what: "AddLLVMIRModule(reload)");
         var addresses = new List<(string Name, ulong Body)>();
+        var moves = new List<TypeMove>();
         try
         {
             foreach (string name in swaps)
@@ -263,8 +363,14 @@ internal static unsafe partial class OrcJitExecutor
                     HotSlots[key: name] = Lookup(name: name + ".hrslot");
                 }
             }
+
+            foreach (string type in changed)
+            {
+                moves.Add(item: MakeMove(type: type, after: nextEntities[key: type], newLayout: newLayouts[key: type],
+                    newStore: newStores[key: type]));
+            }
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
         {
             LLVM.OrcResourceTrackerRemove(RT: tracker);
             LLVM.OrcReleaseResourceTracker(RT: tracker);
@@ -272,9 +378,27 @@ internal static unsafe partial class OrcJitExecutor
         }
 
         LLVM.OrcReleaseResourceTracker(RT: tracker);
-        foreach ((string name, ulong body) in addresses)
+        if (moves.Count == 0)
         {
-            Volatile.Write(location: ref *(ulong*)HotSlots[key: name], value: body);
+            foreach ((string name, ulong body) in addresses)
+            {
+                Volatile.Write(location: ref *(ulong*)HotSlots[key: name], value: body);
+            }
+        }
+        else
+        {
+            Console.Error.WriteLine(value: $"[hot reload] the member variables of " +
+                                           $"{string.Join(separator: ", ", values: changed.Select(selector: t => DisplayName(irName: t)))} " +
+                                           "changed: the live entities move when start() next goes around a loop");
+            var morph = new PendingMorph
+            {
+                Swaps = addresses.Select(selector: a => (HotSlots[key: a.Name], a.Body)).ToList(),
+                Moves = moves
+            };
+            if (WaitForMorph(morph: morph, moved: out moved) is { } failed)
+            {
+                return failed;
+            }
         }
 
         _hotVersion = version;
@@ -288,6 +412,22 @@ internal static unsafe partial class OrcJitExecutor
             HotSwappable[key: name] = type;
         }
 
+        foreach ((string name, HotEntity entity) in nextEntities)
+        {
+            HotEntities[key: name] = entity;
+        }
+
+        foreach ((string type, HotLayout layout) in newLayouts)
+        {
+            HotLayouts[key: type] = layout;
+            HotStores.TryAdd(key: type, value: StoreSymbol(irType: type));
+        }
+
+        foreach ((string type, string store) in newStores)
+        {
+            HotStores[key: type] = store;
+        }
+
         foreach ((string name, string body) in newTypes)
         {
             HotTypes[key: name] = body;
@@ -295,6 +435,20 @@ internal static unsafe partial class OrcJitExecutor
 
         replaced = swaps.Count;
         return null;
+    }
+
+    /// <summary>Adds an empty slot store (32 zero bytes) named <paramref name="name"/>.</summary>
+    private static void AddStore(LLVMOpaqueModule* mod, string name)
+    {
+        LLVMOpaqueContext* ctx = LLVM.GetModuleContext(M: mod);
+        LLVMOpaqueType* type = LLVM.ArrayType2(ElementType: LLVM.Int64TypeInContext(C: ctx), ElementCount: 4);
+        byte[] bytes = Encoding.UTF8.GetBytes(s: name + "\0");
+        fixed (byte* p = bytes)
+        {
+            LLVMOpaqueValue* store = LLVM.AddGlobal(M: mod, Ty: type, Name: (sbyte*)p);
+            LLVM.SetInitializer(GlobalVar: store, ConstantVal: LLVM.ConstNull(Ty: type));
+            LLVM.SetAlignment(V: store, Bytes: 16);
+        }
     }
 
     /// <summary>Renames <paramref name="fn"/>'s body to <c>name.hrN</c> and puts a routine under its name that calls
